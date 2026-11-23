@@ -29,11 +29,12 @@
             <x-forms.input
                 label="Monto pagado (S/)"
                 name="monto_pagado"
-                type="number"
+                type="text"
                 inputmode="decimal"
-                min="0.01"
-                max="999999999.99"
-                step="0.01"
+                autocomplete="off"
+                maxlength="14"
+                pattern="(?:\d{1,3}(?:,\d{3})*|\d+)(?:\.\d{0,2})?"
+                data-cna-money-input
                 value="{{ old('monto_pagado') }}"
                 placeholder="0.00"
                 required
