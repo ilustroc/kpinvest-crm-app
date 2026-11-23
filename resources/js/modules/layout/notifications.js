@@ -1,19 +1,86 @@
 import { $, escapeHtml, ready } from '../../core/dom';
 import { notify } from '../../core/toast';
 import { checkAuthResponse, toSafeInternalUrl } from '../../core/http';
+import {
+    collectUnseenNotificationEvents,
+    notificationEventKey,
+} from './notification-events.js';
 
 const POLL_INTERVAL_MS = 60_000;
+const NOTIFICATION_SOUND_URL = '/assets/sounds/notification.mp3';
+
+let notificationAudio = null;
+let queuedSounds = 0;
+let soundPlaying = false;
+let audioUnlocked = false;
+
+function getNotificationAudio() {
+    if (notificationAudio) return notificationAudio;
+
+    notificationAudio = new Audio(NOTIFICATION_SOUND_URL);
+    notificationAudio.volume = 0.35;
+    notificationAudio.preload = 'auto';
+    notificationAudio.addEventListener('ended', () => {
+        soundPlaying = false;
+        drainNotificationSoundQueue();
+    });
+    notificationAudio.addEventListener('error', () => {
+        queuedSounds = 0;
+        soundPlaying = false;
+    });
+
+    return notificationAudio;
+}
+
+function drainNotificationSoundQueue() {
+    if (soundPlaying || queuedSounds < 1) return;
+
+    const audio = getNotificationAudio();
+    queuedSounds -= 1;
+    soundPlaying = true;
+    audio.currentTime = 0;
+
+    audio.play()
+        .then(() => {
+            audioUnlocked = true;
+        })
+        .catch(() => {
+            // No acumulamos sonidos que el navegador haya bloqueado.
+            queuedSounds = 0;
+            soundPlaying = false;
+        });
+}
 
 function playNotificationSound() {
     try {
-        const audio = new Audio('/assets/sounds/notification.mp3');
-        audio.volume = 0.35;
-
-        audio.play().catch(() => {
-            // El navegador puede bloquear audio automático.
-        });
+        queuedSounds += 1;
+        drainNotificationSoundQueue();
     } catch (error) {
         // Si el archivo no existe o el navegador bloquea audio, no rompemos la campanita.
+    }
+}
+
+function unlockNotificationAudio() {
+    if (audioUnlocked || soundPlaying) return;
+
+    try {
+        const audio = getNotificationAudio();
+        const previousVolume = audio.volume;
+        audio.volume = 0;
+
+        audio.play()
+            .then(() => {
+                audio.pause();
+                audio.currentTime = 0;
+                audio.volume = previousVolume;
+                soundPlaying = false;
+                audioUnlocked = true;
+            })
+            .catch(() => {
+                audio.volume = previousVolume;
+            });
+    } catch (_) {
+        // El navegador decidirá si permite el siguiente sonido real.
     }
 }
 
@@ -77,9 +144,11 @@ function setupNotifications(root) {
     const userId = String(root.dataset.userId || 'guest');
     const countStorageKey = `kp_notifications_unread_count:${userId}`;
     const seenStorageKey = `kp_notifications_seen:${userId}`;
+    const eventLockName = `kp-notifications-events:${userId}`;
     const seen = new Set(readStoredJson(seenStorageKey).map(String));
     let currentItems = [];
     let pendingActionCount = 0;
+    let pollingBaselineReady = false;
 
     const request = (url, options = {}) => fetch(url, {
         headers: {
@@ -94,15 +163,38 @@ function setupNotifications(root) {
         return response.json();
     });
 
-    const remember = (id) => {
-        const key = String(id || '');
-        if (!key) return false;
-        if (seen.has(key)) return false;
+    const synchronizeSeen = (ids = []) => {
+        ids.map(String).filter(Boolean).forEach((id) => seen.add(id));
+    };
 
-        seen.add(key);
-        writeStorage(seenStorageKey, JSON.stringify([...seen].slice(-100)));
+    const markSeenSilently = (items = []) => {
+        const stored = readStoredJson(seenStorageKey).map(String);
+        const result = collectUnseenNotificationEvents(items, [...stored, ...seen]);
 
-        return true;
+        seen.clear();
+        synchronizeSeen(result.seenIds);
+        writeStorage(seenStorageKey, JSON.stringify(result.seenIds));
+    };
+
+    const claimEvent = async (notification) => {
+        const claim = () => {
+            const stored = readStoredJson(seenStorageKey).map(String);
+            const result = collectUnseenNotificationEvents([notification], [...stored, ...seen]);
+
+            synchronizeSeen(result.seenIds);
+
+            if (!result.unseen.length) return false;
+
+            writeStorage(seenStorageKey, JSON.stringify(result.seenIds));
+
+            return true;
+        };
+
+        if (navigator.locks?.request) {
+            return navigator.locks.request(eventLockName, claim);
+        }
+
+        return claim();
     };
 
     const updateBadge = (count) => {
@@ -171,7 +263,6 @@ function setupNotifications(root) {
 
     const render = (items = []) => {
         currentItems = items;
-        items.forEach((item) => remember(item.id));
 
         if (!items.length) {
             list.innerHTML = '';
@@ -240,21 +331,6 @@ function setupNotifications(root) {
         loading?.classList.toggle('hidden', !isLoading);
     };
 
-    const loadList = () => {
-        setLoading(true);
-
-        return request(root.dataset.listUrl)
-            .then((data) => {
-                updateCounts(data);
-                render(data.notifications || []);
-            })
-            .catch(() => {
-                list.innerHTML = '<div class="rounded-md bg-red-50 px-3 py-2 text-sm font-bold text-red-700">No se pudieron cargar las notificaciones.</div>';
-                empty.classList.add('hidden');
-            })
-            .finally(() => setLoading(false));
-    };
-
     const loadCount = () => {
         if (!root.dataset.countUrl) return;
         request(root.dataset.countUrl)
@@ -262,14 +338,62 @@ function setupNotifications(root) {
             .catch(() => {});
     };
 
+    const announceNotification = async (notification) => {
+        if (!await claimEvent(notification)) return false;
+
+        notify(notification.title || 'Nueva notificación', 'info');
+        playNotificationSound();
+        showDesktopNotification(notification);
+
+        return true;
+    };
+
+    const announceNotifications = async (notifications) => {
+        // La API entrega primero los más recientes; anunciamos en orden cronológico.
+        for (const notification of [...notifications].reverse()) {
+            await announceNotification(notification);
+        }
+    };
+
+    const pollNotifications = ({ announceNew = false, renderItems = false, showLoading = false } = {}) => {
+        if (!root.dataset.listUrl) return Promise.resolve();
+        if (showLoading) setLoading(true);
+
+        return request(root.dataset.listUrl)
+            .then(async (data) => {
+                const items = data.notifications || [];
+
+                updateCounts(data);
+
+                if (!pollingBaselineReady) {
+                    markSeenSilently(items);
+                    pollingBaselineReady = true;
+                } else if (announceNew) {
+                    await announceNotifications(items);
+                } else {
+                    markSeenSilently(items);
+                }
+
+                currentItems = items;
+                if (renderItems) render(items);
+            })
+            .catch(() => {
+                if (!renderItems) return;
+
+                list.innerHTML = '<div class="rounded-md bg-red-50 px-3 py-2 text-sm font-bold text-red-700">No se pudieron cargar las notificaciones.</div>';
+                empty.classList.add('hidden');
+            })
+            .finally(() => {
+                if (showLoading) setLoading(false);
+            });
+    };
+
     const prependRealtimeNotification = (notification) => {
         const item = normalizeRealtimeNotification(notification);
-        const dedupeId = item.id || `${item.type}:${item.module}:${item.entity_id}:${item.estado}`;
+        const eventKey = notificationEventKey(item);
 
-        if (!remember(dedupeId)) return false;
-
-        if (item.id) {
-            currentItems = currentItems.filter((current) => current.id !== item.id);
+        if (eventKey) {
+            currentItems = currentItems.filter((current) => notificationEventKey(current) !== eventKey);
         }
 
         currentItems = [item, ...currentItems].slice(0, 15);
@@ -278,7 +402,7 @@ function setupNotifications(root) {
             render(currentItems);
         }
 
-        return true;
+        return item;
     };
 
     const subscribeRealtime = async () => {
@@ -298,19 +422,17 @@ function setupNotifications(root) {
 
             echo.private(`App.Models.User.${userId}`)
                 .notification((notification) => {
-                    if (!prependRealtimeNotification(notification)) return;
+                    const item = prependRealtimeNotification(notification);
 
                     updateBadge(currentBadgeCount() + 1);
-                    notify(notification.title || 'Nueva notificacion', 'info');
-                    playNotificationSound();
-                    showDesktopNotification(notification);
+                    announceNotification(item);
                     loadCount();
                 });
 
             const connection = echo.connector?.pusher?.connection;
-            connection?.bind('connected', () => loadCount());
-            connection?.bind('unavailable', () => loadCount());
-            connection?.bind('failed', () => loadCount());
+            connection?.bind('connected', () => pollNotifications({ announceNew: true }));
+            connection?.bind('unavailable', () => pollNotifications({ announceNew: true }));
+            connection?.bind('failed', () => pollNotifications({ announceNew: true }));
         } catch (error) {
             // Reverb is optional here; fetch remains the safe fallback.
         }
@@ -319,7 +441,7 @@ function setupNotifications(root) {
     const openPanel = () => {
         panel.classList.remove('hidden');
         toggle.setAttribute('aria-expanded', 'true');
-        loadList();
+        pollNotifications({ renderItems: true, showLoading: true });
     };
 
     const closePanel = () => {
@@ -328,6 +450,8 @@ function setupNotifications(root) {
     };
 
     toggle.addEventListener('click', () => {
+        unlockNotificationAudio();
+
         if ('Notification' in window && Notification.permission === 'default') {
             Notification.requestPermission().catch(() => {});
         }
@@ -343,7 +467,7 @@ function setupNotifications(root) {
         request(root.dataset.markAllUrl, { method: 'POST' })
             .then((data) => {
                 updateCounts(data);
-                return loadList();
+                return pollNotifications({ renderItems: true, showLoading: true });
             })
             .catch(() => {});
     });
@@ -356,21 +480,31 @@ function setupNotifications(root) {
         if (event.key === 'Escape') closePanel();
     });
 
-    loadCount();
+    document.addEventListener('pointerdown', unlockNotificationAudio, { once: true });
+    document.addEventListener('keydown', unlockNotificationAudio, { once: true });
+
+    pollNotifications();
     subscribeRealtime();
 
-    window.setInterval(() => loadCount(), POLL_INTERVAL_MS);
+    window.setInterval(() => pollNotifications({ announceNew: true }), POLL_INTERVAL_MS);
 
     window.addEventListener('storage', (event) => {
         if (event.key === countStorageKey && event.newValue !== null) {
             updateBadge(Number(event.newValue || 0));
         }
+
+        if (event.key === seenStorageKey && event.newValue !== null) {
+            synchronizeSeen(readStoredJson(seenStorageKey).map(String));
+        }
     });
 
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
-            if (panel.classList.contains('hidden')) loadCount();
-            else loadList();
+            pollNotifications({
+                announceNew: true,
+                renderItems: !panel.classList.contains('hidden'),
+                showLoading: !panel.classList.contains('hidden'),
+            });
         }
     });
 }

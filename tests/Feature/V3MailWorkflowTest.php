@@ -51,6 +51,7 @@ class V3MailWorkflowTest extends TestCase
         $this->assertActionMail($supervisor->email, 'Abrir autorización', '/autorizacion', '/clientes/');
         Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->hasTo($asesor->email)
             && ($mail->fields['Asesor solicitante'] ?? null) === $asesor->name
+            && ($mail->fields['Supervisor a cargo'] ?? null) === $supervisor->name
             && ! array_key_exists('Supervisor solicitante', $mail->fields));
 
         $this->actingAs($supervisor)
@@ -62,7 +63,8 @@ class V3MailWorkflowTest extends TestCase
         $this->assertSame('preaprobada', $supervisorPromesa->workflow_estado);
         $this->assertActionMail($admin->email, 'Abrir autorización', '/autorizacion', '/clientes/');
         Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->hasTo($supervisor->email)
-            && ($mail->fields['Supervisor solicitante'] ?? null) === $supervisor->name);
+            && ($mail->fields['Supervisor solicitante'] ?? null) === $supervisor->name
+            && ! array_key_exists('Supervisor a cargo', $mail->fields));
 
         $this->actingAs($admin)
             ->post(route('clientes.promesas.store', $dni), $this->promesaPayload($operation, 'Promesa admin mail'))
@@ -73,7 +75,8 @@ class V3MailWorkflowTest extends TestCase
         $this->assertSame('aprobada', $adminPromesa->workflow_estado);
         $this->assertActionMail($admin->email, 'Ver estado', '/clientes/'.$dni, '/autorizacion');
         Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->hasTo($admin->email)
-            && ($mail->fields['Administrador solicitante'] ?? null) === $admin->name);
+            && ($mail->fields['Administrador solicitante'] ?? null) === $admin->name
+            && ! array_key_exists('Supervisor a cargo', $mail->fields));
     }
 
     public function test_cna_creation_mails_match_creator_role_workflow(): void
@@ -95,6 +98,7 @@ class V3MailWorkflowTest extends TestCase
         $this->assertActionMail($supervisor->email, 'Abrir autorización', '/autorizacion', '/clientes/');
         Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->hasTo($asesor->email)
             && ($mail->fields['Asesor solicitante'] ?? null) === $asesor->name
+            && ($mail->fields['Supervisor a cargo'] ?? null) === $supervisor->name
             && ! array_key_exists('Supervisor solicitante', $mail->fields));
 
         $this->actingAs($supervisor)
@@ -106,7 +110,8 @@ class V3MailWorkflowTest extends TestCase
         $this->assertSame('preaprobada', $supervisorCna->workflow_estado);
         $this->assertActionMail($admin->email, 'Abrir autorización', '/autorizacion', '/clientes/');
         Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->hasTo($supervisor->email)
-            && ($mail->fields['Supervisor solicitante'] ?? null) === $supervisor->name);
+            && ($mail->fields['Supervisor solicitante'] ?? null) === $supervisor->name
+            && ! array_key_exists('Supervisor a cargo', $mail->fields));
 
         $this->actingAs($admin)
             ->post(route('clientes.cna.store', $dni), $this->cnaPayload($operation, 'CNA admin mail'))
@@ -117,7 +122,8 @@ class V3MailWorkflowTest extends TestCase
         $this->assertSame('aprobada', $adminCna->workflow_estado);
         $this->assertActionMail($admin->email, 'Ver estado', '/clientes/'.$dni, '/autorizacion');
         Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->hasTo($admin->email)
-            && ($mail->fields['Administrador solicitante'] ?? null) === $admin->name);
+            && ($mail->fields['Administrador solicitante'] ?? null) === $admin->name
+            && ! array_key_exists('Supervisor a cargo', $mail->fields));
         $this->filesToDelete[] = storage_path('app/'.$adminCna->docx_path);
     }
 
@@ -140,6 +146,7 @@ class V3MailWorkflowTest extends TestCase
         Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->hasTo($admin->email)
             && $mail->status === 'Preaprobada'
             && ($mail->fields['Asesor solicitante'] ?? null) === $asesor->name
+            && ($mail->fields['Supervisor a cargo'] ?? null) === $supervisor->name
             && ($mail->fields['Supervisor que preaprobó'] ?? null) === $supervisor->name);
         Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->hasTo($asesor->email)
             && $mail->title === 'Promesa preaprobada');
@@ -156,9 +163,44 @@ class V3MailWorkflowTest extends TestCase
         Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->hasTo($admin->email)
             && $mail->status === 'En espera de aprobación'
             && ($mail->fields['Asesor solicitante'] ?? null) === $asesor->name
+            && ($mail->fields['Supervisor a cargo'] ?? null) === $supervisor->name
             && ($mail->fields['Supervisor que preaprobó'] ?? null) === $supervisor->name);
         Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->hasTo($asesor->email)
             && $mail->title === 'CNA preaprobada');
+    }
+
+    public function test_financobro_advisor_mail_separates_requester_from_assigned_supervisor(): void
+    {
+        Mail::fake();
+
+        [, $supervisor, $asesor] = $this->workflowUsers();
+        [$dni, $operation] = $this->createClientAccount('Cliente Financobro Mail', 'FINANCOBRO');
+        $promesa = $this->createPromesa($dni, $operation, $asesor, 'pendiente');
+        $cna = $this->createCna($dni, $operation, $asesor, 'pendiente');
+        $cna->update(['titular' => 'Cliente Financobro Mail']);
+
+        WorkflowMailer::promesaPendiente($promesa);
+        WorkflowMailer::cnaPendiente($cna->fresh());
+
+        foreach (['Promesas', 'CNA'] as $module) {
+            Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->module === $module
+                && ($mail->fields['Cliente'] ?? null) === 'Cliente Financobro Mail'
+                && ($mail->fields['Asesor solicitante'] ?? null) === $asesor->name
+                && ($mail->fields['Supervisor a cargo'] ?? null) === $supervisor->name
+                && ! array_key_exists('Supervisor solicitante', $mail->fields)
+                && ! array_key_exists('Supervisor que preaprobó', $mail->fields));
+        }
+    }
+
+    public function test_advisor_without_assigned_supervisor_does_not_invent_mail_context(): void
+    {
+        $asesor = $this->makeUser('asesor');
+        [$dni, $operation] = $this->createClientAccount();
+        $promesa = $this->createPromesa($dni, $operation, $asesor, 'pendiente');
+        $cna = $this->createCna($dni, $operation, $asesor, 'pendiente');
+
+        $this->assertArrayNotHasKey('Supervisor a cargo', WorkflowMailer::promesaContext($promesa)['fields']);
+        $this->assertArrayNotHasKey('Supervisor a cargo', WorkflowMailer::cnaContext($cna)['fields']);
     }
 
     public function test_resolution_mails_are_informative_and_point_to_client_status(): void
@@ -324,18 +366,20 @@ class V3MailWorkflowTest extends TestCase
         ], $attributes));
     }
 
-    private function createClientAccount(): array
-    {
+    private function createClientAccount(
+        string $clientName = 'Cliente Mail Workflow V3',
+        string $entity = 'BBVA',
+    ): array {
         $dni = 'V3MAIL'.Str::upper(Str::random(8));
         $operation = 'V3MAILOP'.Str::upper(Str::random(8));
 
         DB::table('clientes_cuentas')->insert([
             'numdoc' => $dni,
             'cuenta' => 'CTA-'.$operation,
-            'nombre' => 'Cliente Mail Workflow V3',
+            'nombre' => $clientName,
             'dpto' => 'Lima',
             'operacion' => $operation,
-            'entidad' => 'BBVA',
+            'entidad' => $entity,
             'producto' => 'Producto Mail V3',
             'cosecha' => 'BBVA1',
             'moneda' => 'PEN',

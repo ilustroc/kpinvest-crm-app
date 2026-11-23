@@ -65,6 +65,14 @@ class V3RealtimeNotificationTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_published_notification_sound_asset_is_available(): void
+    {
+        $path = public_path('assets/sounds/notification.mp3');
+
+        $this->assertFileExists($path);
+        $this->assertGreaterThan(0, filesize($path));
+    }
+
     private function payload(string $type, string $label, string $url): array
     {
         return [

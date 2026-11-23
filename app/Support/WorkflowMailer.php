@@ -201,10 +201,10 @@ class WorkflowMailer
 
     public static function promesaContext(PromesaPago $promesa, ?string $note = null): array
     {
-        $promesa->loadMissing('operaciones', 'cuotas', 'user', 'supervisor', 'administrador');
+        $promesa->loadMissing('operaciones', 'cuotas', 'user.supervisor', 'supervisor', 'administrador');
 
         $doc = (string) ($promesa->numdoc ?? $promesa->dni);
-        $requester = $promesa->user ?: User::find($promesa->user_id);
+        $requester = $promesa->user ?: User::with('supervisor')->find($promesa->user_id);
         $requesterRole = Roles::normalize($requester?->role);
         $cliente = self::nombreClientePorDni($doc);
         $operations = $promesa->operaciones->pluck('operacion')->filter()->implode(', ')
@@ -224,6 +224,8 @@ class WorkflowMailer
             'Fecha de pago' => optional($promesa->fecha_pago)->format('d/m/Y') ?: '-',
             self::requesterLabel($requester) => $requester?->name ?: '-',
         ];
+
+        $fields = self::withAssignedSupervisor($fields, $requester);
 
         if ($promesa->pre_aprobado_por) {
             $fields['Supervisor que preaprobó'] = $promesa->supervisor?->name ?: '-';
@@ -256,9 +258,9 @@ class WorkflowMailer
 
     public static function cnaContext(CnaSolicitud $cna, ?string $note = null): array
     {
-        $cna->loadMissing('solicitante', 'preAprobadoPor', 'aprobadoPor');
+        $cna->loadMissing('solicitante.supervisor', 'preAprobadoPor', 'aprobadoPor');
         $doc = (string) ($cna->numdoc ?? $cna->dni);
-        $requester = $cna->solicitante ?: User::find($cna->user_id);
+        $requester = $cna->solicitante ?: User::with('supervisor')->find($cna->user_id);
         $requesterRole = Roles::normalize($requester?->role);
         $cliente = $cna->titular ?: self::nombreClientePorDni($doc);
         $operations = collect((array) ($cna->operaciones ?? []))
@@ -278,6 +280,8 @@ class WorkflowMailer
             'Fecha de pago realizado' => optional($cna->fecha_pago_realizado)->format('d/m/Y') ?: '-',
             self::requesterLabel($requester) => $requester?->name ?: '-',
         ];
+
+        $fields = self::withAssignedSupervisor($fields, $requester);
 
         if ($cna->pre_aprobado_por) {
             $fields['Supervisor que preaprobó'] = $cna->preAprobadoPor?->name ?: '-';
@@ -437,5 +441,20 @@ class WorkflowMailer
             Roles::SOPORTE => 'Soporte solicitante',
             default => 'Solicitante',
         };
+    }
+
+    private static function withAssignedSupervisor(array $fields, ?User $requester): array
+    {
+        if (Roles::normalize($requester?->role) !== Roles::ASESOR) {
+            return $fields;
+        }
+
+        $assignedSupervisor = $requester?->supervisor;
+
+        if ($assignedSupervisor) {
+            $fields['Supervisor a cargo'] = $assignedSupervisor->name;
+        }
+
+        return $fields;
     }
 }
