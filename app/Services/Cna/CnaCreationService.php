@@ -14,12 +14,25 @@ class CnaCreationService
     public function __construct(
         private readonly CnaNumberingService $numbering,
         private readonly CnaDocumentService $documents,
-    ) {
-    }
+    ) {}
 
     public function createFromData(string $numdoc, array $data, User $user): array
     {
         $operations = array_values(array_filter(array_map('strval', $data['operaciones'] ?? [])));
+
+        $rawAmount = $data['monto_pagado'] ?? null;
+        $amountText = is_int($rawAmount) || is_float($rawAmount) || is_string($rawAmount)
+            ? trim((string) $rawAmount)
+            : '';
+
+        if (! preg_match('/^\d+(?:\.\d{1,2})?$/D', $amountText)
+            || ! is_numeric($amountText)
+            || (float) $amountText <= 0
+            || (float) $amountText > 999999999.99) {
+            throw new DomainException('El monto pagado es obligatorio y debe ser mayor que cero, con máximo dos decimales.');
+        }
+
+        $data['monto_pagado'] = number_format((float) $amountText, 2, '.', '');
 
         if ($operations === []) {
             throw new DomainException('Selecciona al menos una operacion para la CNA.');
@@ -84,7 +97,7 @@ class CnaCreationService
                 'nota' => $data['nota'] ?? null,
                 'observacion' => $data['observacion'] ?? null,
                 'fecha_pago_realizado' => $data['fecha_pago_realizado'],
-                'monto_pagado' => $data['monto_pagado'] ?? null,
+                'monto_pagado' => $data['monto_pagado'],
                 'user_id' => $user->id,
             ];
 

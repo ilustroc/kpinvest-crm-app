@@ -20,7 +20,7 @@ function cnaLabel(row) {
 
     const status = String(row.dataset.cnaStatus || '').toLowerCase();
     const label = status.includes('pre')
-        ? 'Pre-aprobada'
+        ? 'En espera'
         : status.includes('aprob')
             ? 'Aprobada'
             : status.includes('rechaz')

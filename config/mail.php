@@ -112,6 +112,13 @@ return [
         'name' => env('MAIL_FROM_NAME', 'Example'),
     ],
 
+    'redirect' => [
+        'enabled' => env('MAIL_REDIRECT_ENABLED', false),
+        'required' => env('MAIL_REDIRECT_REQUIRED', false),
+        'to' => env('MAIL_REDIRECT_TO'),
+        'audit_channel' => env('MAIL_REDIRECT_AUDIT_CHANNEL', 'mail_audit'),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Markdown Mail Settings

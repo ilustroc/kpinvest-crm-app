@@ -11,10 +11,14 @@
     $cnaCount = $cnaRows->total();
     $asignacionCount = isset($asignacionRows) && $asignacionRows ? $asignacionRows->total() : 0;
     $roleLabel = $roleLabel ?? ($isSupervisor ? 'Supervisor' : 'Administrador');
-    $statusLabel = $isSupervisor ? 'Pendientes' : 'Preaprobadas';
-    $statusDescription = $isSupervisor
+    $promesaStatusLabel = $isSupervisor ? 'Pendientes' : 'Preaprobadas';
+    $promesaStatusDescription = $isSupervisor
         ? 'Solicitudes pendientes de preaprobación.'
         : 'Solicitudes preaprobadas listas para aprobación.';
+    $cnaStatusLabel = $isSupervisor ? 'Pendientes' : 'En espera de aprobación';
+    $cnaStatusDescription = $isSupervisor
+        ? 'Solicitudes pendientes de preaprobación.'
+        : 'Solicitudes CNA en espera de aprobación administrativa.';
 @endphp
 
 <x-layout.page-shell
@@ -26,7 +30,7 @@
     subtitle="Revisa, aprueba o rechaza promesas de pago, solicitudes CNA y asignaciones de clientes."
   >
     <x-slot:actions>
-      <x-ui.badge :variant="$isSupervisor ? 'warning' : 'info'">{{ $statusLabel }}</x-ui.badge>
+      <x-ui.badge :variant="$isSupervisor ? 'warning' : 'info'">{{ $promesaStatusLabel }}</x-ui.badge>
       <span class="inline-flex items-center rounded-md border border-kp-border bg-white px-2 py-1 text-[10.5px] font-semibold text-slate-600">
         Perfil: {{ $roleLabel }}
       </span>
@@ -52,9 +56,9 @@
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
             <h2 class="text-[15px] font-semibold text-kp-ink">Promesas de pago</h2>
-            <x-ui.badge :variant="$isSupervisor ? 'warning' : 'info'">{{ $statusLabel }}</x-ui.badge>
+            <x-ui.badge :variant="$isSupervisor ? 'warning' : 'info'">{{ $promesaStatusLabel }}</x-ui.badge>
           </div>
-          <p class="mt-0.5 text-[11px] text-kp-muted">{{ $statusDescription }}</p>
+          <p class="mt-0.5 text-[11px] text-kp-muted">{{ $promesaStatusDescription }}</p>
         </div>
       </div>
       <span class="inline-flex items-center rounded-md border border-kp-border bg-kp-surface-muted px-2 py-1 text-[10.5px] font-semibold text-slate-600">
@@ -213,9 +217,9 @@
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
             <h2 class="text-[15px] font-semibold text-kp-ink">Solicitudes CNA</h2>
-            <x-ui.badge :variant="$isSupervisor ? 'warning' : 'info'">{{ $statusLabel }}</x-ui.badge>
+            <x-ui.badge :variant="$isSupervisor ? 'warning' : 'info'">{{ $cnaStatusLabel }}</x-ui.badge>
           </div>
-          <p class="mt-0.5 text-[11px] text-kp-muted">{{ $statusDescription }}</p>
+          <p class="mt-0.5 text-[11px] text-kp-muted">{{ $cnaStatusDescription }}</p>
         </div>
       </div>
       <span class="inline-flex items-center rounded-md border border-kp-border bg-kp-surface-muted px-2 py-1 text-[10.5px] font-semibold text-slate-600">
@@ -229,7 +233,7 @@
           <x-tables.th>Cliente</x-tables.th>
           <x-tables.th>Producto</x-tables.th>
           <x-tables.th>Operación(es)</x-tables.th>
-          <x-tables.th align="right">Pago informado</x-tables.th>
+          <x-tables.th align="right">Monto pagado</x-tables.th>
           <x-tables.th>Fecha</x-tables.th>
           <x-tables.th align="right" class="xl:sticky xl:right-0 xl:z-10 xl:min-w-[240px] xl:bg-kp-surface-muted xl:shadow-[-1px_0_0_0_#e5e7eb]">Acciones</x-tables.th>
         </tr>
@@ -256,7 +260,7 @@
 
             $opTxt = $ops->isEmpty() ? '-' : $ops->implode(', ');
             $cnaSolicitante = $cna->solicitante?->name ?: '—';
-            $montoPagado = (float) ($cna->monto_pagado ?? 0);
+            $montoPagado = $cna->monto_pagado !== null ? (float) $cna->monto_pagado : null;
           @endphp
 
           <tr class="group transition-colors hover:bg-slate-50/80">
@@ -271,7 +275,11 @@
             </x-tables.td>
             <x-tables.td class="max-w-64 truncate text-slate-600" :title="$productoTxt">{{ $productoTxt }}</x-tables.td>
             <x-tables.td class="max-w-64 truncate" :title="$opTxt"><span class="font-mono text-[12px] text-slate-600">{{ $opTxt }}</span></x-tables.td>
-            <x-tables.td align="right"><span class="font-semibold tabular-nums text-kp-ink">{{ \App\Support\Money::format($montoPagado, 'PEN') }}</span></x-tables.td>
+            <x-tables.td align="right">
+              <span class="font-semibold tabular-nums text-kp-ink">
+                {{ $montoPagado === null ? '—' : \App\Support\Money::format($montoPagado, 'PEN') }}
+              </span>
+            </x-tables.td>
             <x-tables.td><span class="font-medium tabular-nums text-slate-600">{{ optional($cna->created_at)->format('d/m/Y') ?: '—' }}</span></x-tables.td>
             <x-tables.td align="right" class="xl:sticky xl:right-0 xl:z-[1] xl:min-w-[240px] xl:bg-white xl:shadow-[-1px_0_0_0_#e5e7eb] group-hover:bg-slate-50/80">
               <div class="flex flex-nowrap justify-end gap-1">
@@ -289,7 +297,7 @@
                   data-operaciones="{{ $opsJson }}"
                   data-fecha="{{ optional($cna->created_at)->format('Y-m-d') }}"
                   data-fecha-pago="{{ optional($cna->fecha_pago_realizado)->format('Y-m-d') }}"
-                  data-monto-pagado="{{ $montoPagado }}"
+                  data-monto-pagado="{{ $montoPagado === null ? '' : $montoPagado }}"
                   data-observacion="{{ $cna->observacion }}"
                   data-cliente-url="{{ route('clientes.show', $cnaDoc) }}"
                   data-nota="{{ $cna->nota }}"
@@ -361,7 +369,7 @@
                   <path stroke-linecap="round" stroke-linejoin="round" d="M6.75 3.75h10.5A2.25 2.25 0 0 1 19.5 6v12a2.25 2.25 0 0 1-2.25 2.25H6.75A2.25 2.25 0 0 1 4.5 18V6a2.25 2.25 0 0 1 2.25-2.25Z" />
                 </svg>
               </span>
-              <span class="text-[13px] font-semibold text-kp-ink">No hay solicitudes CNA {{ $isSupervisor ? 'pendientes' : 'preaprobadas' }}</span>
+              <span class="text-[13px] font-semibold text-kp-ink">No hay solicitudes CNA {{ $isSupervisor ? 'pendientes' : 'en espera de aprobación' }}</span>
               <span class="text-[11px] text-kp-muted">La bandeja se actualizará cuando existan nuevas solicitudes.</span>
             </div>
           </x-tables.empty-row>
@@ -645,7 +653,7 @@
           </div>
           <div>
             <p class="text-[10px] font-semibold uppercase tracking-[0.05em] text-kp-muted">Monto pagado</p>
-            <p id="cna_monto_pagado" class="mt-0.5 text-[13px] font-semibold tabular-nums text-kp-ink">S/ 0.00</p>
+            <p id="cna_monto_pagado" class="mt-0.5 text-[13px] font-semibold tabular-nums text-kp-ink">—</p>
           </div>
           <div>
             <p class="text-[10px] font-semibold uppercase tracking-[0.05em] text-kp-muted">Entidad / cosecha (según pagos)</p>

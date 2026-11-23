@@ -12,6 +12,7 @@ use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 class CnaController extends Controller
 {
@@ -21,8 +22,7 @@ class CnaController extends Controller
         private readonly ApproveCnaAction $approveCna,
         private readonly RejectCnaAction $rejectCna,
         private readonly DownloadCnaDocumentAction $downloadDocument,
-    ) {
-    }
+    ) {}
 
     public function store(Request $request, string $numdoc)
     {
@@ -32,12 +32,13 @@ class CnaController extends Controller
                 'nota' => ['nullable', 'string', 'max:1000'],
                 'observacion' => ['nullable', 'string', 'max:1000'],
                 'fecha_pago_realizado' => ['required', 'date'],
-                'monto_pagado' => ['nullable', 'numeric', 'min:0.01', 'max:999999999.99'],
+                'monto_pagado' => ['required', 'numeric', 'gt:0', 'max:999999999.99', 'regex:/^\d+(?:\.\d{1,2})?$/'],
                 'operaciones' => ['required', 'array', 'min:1'],
                 'operaciones.*' => ['string', 'max:50'],
                 'cuenta' => ['nullable', 'string', 'max:50'],
             ], [], [
                 'fecha_pago_realizado' => 'fecha de pago realizado',
+                'monto_pagado' => 'monto pagado',
                 'operaciones' => 'operaciones',
             ]);
 
@@ -47,7 +48,7 @@ class CnaController extends Controller
         } catch (DomainException $e) {
             return back()->withErrors($e->getMessage())->withInput();
         } catch (\Throwable $e) {
-            if ($e instanceof AuthorizationException) {
+            if ($e instanceof AuthorizationException || $e instanceof ValidationException) {
                 throw $e;
             }
 

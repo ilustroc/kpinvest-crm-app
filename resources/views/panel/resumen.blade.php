@@ -262,7 +262,7 @@
               @endforelse
             </x-dashboard.activity-section>
 
-            <x-dashboard.activity-section title="CNA · Pre-aprobadas" :count="$cnaPre->count()" tone="warning">
+            <x-dashboard.activity-section title="CNA · En espera de aprobación" :count="$cnaPre->count()" tone="warning">
               <x-slot:icon>
                 <svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2" /><circle cx="12" cy="12" r="8.25" /></svg>
               </x-slot:icon>
@@ -276,7 +276,7 @@
                   <span class="{{ $activityActionClass }}">Ver</span>
                 </a>
               @empty
-                <p class="kp-empty-inline">Sin CNA pre-aprobadas.</p>
+                <p class="kp-empty-inline">Sin CNA en espera de aprobación.</p>
               @endforelse
             </x-dashboard.activity-section>
 

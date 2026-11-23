@@ -68,6 +68,14 @@ return [
             'replace_placeholders' => true,
         ],
 
+        'mail_audit' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/mail-audit.log'),
+            'level' => 'info',
+            'days' => 30,
+            'replace_placeholders' => true,
+        ],
+
         'single' => [
             'driver' => 'single',
             'path' => storage_path('logs/laravel.log'),

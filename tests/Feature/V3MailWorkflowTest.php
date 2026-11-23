@@ -6,7 +6,9 @@ use App\Mail\WorkflowMail;
 use App\Models\CnaSolicitud;
 use App\Models\PromesaPago;
 use App\Models\User;
+use App\Support\WorkflowMailer;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
@@ -131,6 +133,109 @@ class V3MailWorkflowTest extends TestCase
             ->assertSessionHasNoErrors();
 
         $this->assertActionMail($asesor->email, 'Ver estado', '/clientes/'.$dni, '/autorizacion');
+    }
+
+    public function test_supervisor_cna_sends_two_creation_messages_and_one_approval_message_without_duplicates(): void
+    {
+        Mail::fake();
+        $this->forceDocxFallback();
+        $this->ensureCnaTemplate();
+
+        [$admin, $supervisor] = $this->workflowUsers();
+        [$dni, $operation] = $this->createClientAccount();
+
+        $this->actingAs($supervisor)
+            ->post(route('clientes.cna.store', $dni), $this->cnaPayload($operation, 'CNA tres comunicaciones'))
+            ->assertRedirect(route('clientes.show', $dni))
+            ->assertSessionHasNoErrors();
+
+        $cna = CnaSolicitud::where('observacion', 'CNA tres comunicaciones')->firstOrFail();
+        $creationMailCount = WorkflowMailer::adminRecipientUsers()->pluck('email')->unique()->count() + 1;
+        Mail::assertSent(WorkflowMail::class, $creationMailCount);
+        Mail::assertSent(WorkflowMail::class, function (WorkflowMail $mail) use ($admin, $cna, $operation) {
+            return $mail->hasTo($admin->email)
+                && $mail->status === 'En espera de aprobación'
+                && $mail->fields['Nro. carta'] === $cna->nro_carta
+                && $mail->fields['Operacion(es)'] === $operation
+                && $mail->fields['Monto pagado'] === 'S/ 150.00'
+                && $mail->fields['Fecha de pago realizado'] !== '-';
+        });
+        Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->hasTo($supervisor->email)
+            && $mail->title === 'CNA registrada correctamente');
+
+        $this->actingAs($admin)
+            ->post(route('cna.aprobar', $cna), ['nota_estado' => 'Aprobación controlada'])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        Mail::assertSent(WorkflowMail::class, $creationMailCount + 1);
+        Mail::assertSent(WorkflowMail::class, fn (WorkflowMail $mail) => $mail->hasTo($supervisor->email)
+            && $mail->status === 'Aprobada'
+            && str_contains($mail->intro, 'documento CNA ya está disponible'));
+
+        $this->actingAs($admin)
+            ->post(route('cna.aprobar', $cna->fresh()), ['nota_estado' => 'Reintento'])
+            ->assertRedirect()
+            ->assertSessionHasErrors();
+
+        Mail::assertSent(WorkflowMail::class, $creationMailCount + 1);
+        $this->filesToDelete[] = storage_path('app/'.$cna->fresh()->docx_path);
+    }
+
+    public function test_staging_redirect_routes_every_recipient_to_test_inbox_and_audits_originals(): void
+    {
+        config([
+            'mail.default' => 'array',
+            'mail.redirect.enabled' => true,
+            'mail.redirect.required' => true,
+            'mail.redirect.to' => 'buzon-pruebas@kpinvest.test',
+            'mail.redirect.audit_channel' => 'null',
+        ]);
+        Mail::purge('array');
+
+        $mailer = Mail::mailer('array');
+        $transport = $mailer->getSymfonyTransport();
+        $this->assertInstanceOf(ArrayTransport::class, $transport);
+        $transport->flush();
+
+        $mailer->raw('Prueba de redirección', function ($message) {
+            $message->to('empleado-original@kpinvest.pe')
+                ->cc('administrador-original@kpinvest.pe')
+                ->subject('Prueba segura de staging');
+        });
+
+        $sent = $transport->messages()->sole()->getOriginalMessage();
+        $this->assertSame(['buzon-pruebas@kpinvest.test'], array_map(
+            fn ($address) => $address->getAddress(),
+            $sent->getTo(),
+        ));
+        $this->assertSame([], $sent->getCc());
+        $this->assertSame([], $sent->getBcc());
+        $this->assertSame(
+            'empleado-original@kpinvest.pe, administrador-original@kpinvest.pe',
+            $sent->getHeaders()->get('X-KP-Original-To')?->getBodyAsString(),
+        );
+
+        $transport->flush();
+        config(['mail.redirect.to' => 'casilla-invalida']);
+
+        $mailer->raw('No debe salir', fn ($message) => $message
+            ->to('empleado-real@kpinvest.pe')
+            ->subject('Bloqueo seguro'));
+
+        $this->assertCount(0, $transport->messages());
+
+        config([
+            'mail.redirect.enabled' => false,
+            'mail.redirect.required' => true,
+            'mail.redirect.to' => 'buzon-pruebas@kpinvest.test',
+        ]);
+
+        $mailer->raw('Tampoco debe salir', fn ($message) => $message
+            ->to('otro-empleado-real@kpinvest.pe')
+            ->subject('Redirección obligatoria deshabilitada'));
+
+        $this->assertCount(0, $transport->messages());
     }
 
     private function assertActionMail(string $email, string $text, string $urlContains, string $urlNotContains): void
@@ -286,7 +391,7 @@ class V3MailWorkflowTest extends TestCase
             return;
         }
 
-        $phpWord = new PhpWord();
+        $phpWord = new PhpWord;
         $section = $phpWord->addSection();
         $section->addText('${nro_carta} ${nombre} ${numdoc} ${aprobado_at}');
         $section->addText('${operacion} ${cuenta} ${entidad}');

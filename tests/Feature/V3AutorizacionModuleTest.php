@@ -3,8 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\CnaSolicitud;
-use App\Models\PagoLote;
 use App\Models\Pago;
+use App\Models\PagoLote;
 use App\Models\PromesaPago;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -27,6 +27,8 @@ class V3AutorizacionModuleTest extends TestCase
 
         $promesa = $this->createPromesa($dni, $operation, $asesor, 'preaprobada', $supervisor);
         $cna = $this->createCna($dni, $operation, $asesor, 'preaprobada', $supervisor);
+        $historicalCna = $this->createCna($dni, $operation, $asesor, 'preaprobada', $supervisor);
+        $historicalCna->forceFill(['monto_pagado' => null])->save();
 
         $response = $this->actingAs($admin)
             ->get(route('autorizacion', [
@@ -52,7 +54,12 @@ class V3AutorizacionModuleTest extends TestCase
             ->assertDontSee('Promesa de pago')
             ->assertSee('id="cna_titular"', false)
             ->assertDontSee('id="cna_estado"', false)
-            ->assertDontSee('Solicitud CNA');
+            ->assertDontSee('Solicitud CNA')
+            ->assertSee('Monto pagado')
+            ->assertSee('En espera de aprobación')
+            ->assertSee('S/ 150.00')
+            ->assertSee('data-monto-pagado=""', false)
+            ->assertSee('>—</span>', false);
 
         preg_match('/data-operaciones=(["\'])(.*?)\1/', $response->getContent(), $matches);
         $raw = str_contains($matches[2] ?? '', '&') ? html_entity_decode($matches[2], ENT_QUOTES) : ($matches[2] ?? '');

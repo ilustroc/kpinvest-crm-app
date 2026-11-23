@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Models\CnaSolicitud;
 use App\Models\CcdCliente;
+use App\Models\CnaSolicitud;
 use App\Models\Pago;
 use App\Models\PromesaPago;
 use App\Models\User;
@@ -121,7 +121,7 @@ class V3ClienteModuleTest extends TestCase
             'titular' => 'Cliente V3 Module',
             'producto' => 'Producto V3',
             'operaciones' => [$operation],
-            'workflow_estado' => 'pendiente',
+            'workflow_estado' => 'preaprobada',
             'user_id' => $user->id,
         ]);
 
@@ -142,6 +142,10 @@ class V3ClienteModuleTest extends TestCase
             ->assertViewHas('ccdDocs', fn ($ccdDocs) => $ccdDocs->isEmpty())
             ->assertViewHas('cnasByOperacion', fn ($cnas) => $cnas->has($operation)
                 && (int) $cnas->get($operation)->first()->id === (int) $cna->id)
+            ->assertSee('En espera')
+            ->assertSee('En espera de aprobación del administrador')
+            ->assertSee('motion-reduce:animate-none', false)
+            ->assertDontSee('>Preaprobada<', false)
             ->assertDontSee('CCD sin operación verificada');
     }
 

@@ -98,7 +98,7 @@ class V3CnaModuleTest extends TestCase
         $this->filesToDelete[] = storage_path('app/'.$autoApproved->docx_path);
     }
 
-    public function test_compact_cna_request_requires_only_date_comment_and_operations(): void
+    public function test_compact_cna_request_requires_date_amount_and_operations(): void
     {
         Mail::fake();
 
@@ -108,6 +108,7 @@ class V3CnaModuleTest extends TestCase
         $this->actingAs($asesor)
             ->post(route('clientes.cna.store', $dni), [
                 'fecha_pago_realizado' => now()->toDateString(),
+                'monto_pagado' => '7200.50',
                 'operaciones' => [$operation],
                 'observacion' => 'Solicitud compacta de CNA',
             ])
@@ -119,18 +120,94 @@ class V3CnaModuleTest extends TestCase
             ->where('observacion', 'Solicitud compacta de CNA')
             ->firstOrFail();
 
-        $this->assertNull($cna->monto_pagado);
+        $this->assertSame(7200.50, (float) $cna->monto_pagado);
 
         $this->actingAs($asesor)
             ->get(route('clientes.show', $dni))
             ->assertOk()
             ->assertSee('Fecha de pago')
+            ->assertSee('Monto pagado (S/)')
             ->assertSee('Comentario')
             ->assertSee('name="fecha_pago_realizado"', false)
+            ->assertSee('name="monto_pagado"', false)
             ->assertSee('name="observacion"', false)
-            ->assertDontSee('name="monto_pagado"', false)
             ->assertDontSee('Plantilla documental')
             ->assertDontSee('Datos de pago informado');
+    }
+
+    /** @dataProvider invalidCnaAmounts */
+    public function test_cna_rejects_missing_zero_negative_text_and_excess_decimals(mixed $amount): void
+    {
+        Mail::fake();
+
+        $asesor = $this->makeUser('asesor');
+        [$dni, $operation] = $this->createClientAccount();
+        $payload = [
+            'fecha_pago_realizado' => now()->subYears(2)->toDateString(),
+            'operaciones' => [$operation],
+            'observacion' => 'Monto CNA inválido',
+        ];
+
+        if ($amount !== null) {
+            $payload['monto_pagado'] = $amount;
+        }
+
+        $this->actingAs($asesor)
+            ->from(route('clientes.show', $dni))
+            ->post(route('clientes.cna.store', $dni), $payload)
+            ->assertRedirect(route('clientes.show', $dni))
+            ->assertSessionHasErrors('monto_pagado');
+
+        $this->assertDatabaseMissing('cna_solicitudes', [
+            'numdoc' => $dni,
+            'observacion' => 'Monto CNA inválido',
+        ]);
+    }
+
+    public static function invalidCnaAmounts(): array
+    {
+        return [
+            'ausente' => [null],
+            'cero' => ['0'],
+            'negativo' => ['-1.00'],
+            'texto' => ['siete mil'],
+            'más de dos decimales' => ['10.999'],
+        ];
+    }
+
+    public function test_cna_accepts_a_historical_payment_date_and_keeps_amount_after_other_validation_error(): void
+    {
+        Mail::fake();
+
+        $asesor = $this->makeUser('asesor');
+        [$dni, $operation] = $this->createClientAccount();
+
+        $this->actingAs($asesor)
+            ->from(route('clientes.show', $dni))
+            ->post(route('clientes.cna.store', $dni), [
+                'fecha_pago_realizado' => '2020-01-15',
+                'monto_pagado' => '7200.25',
+                'operaciones' => [$operation],
+                'observacion' => 'Fecha histórica CNA válida',
+            ])
+            ->assertRedirect(route('clientes.show', $dni))
+            ->assertSessionHasNoErrors();
+
+        $historicalCna = CnaSolicitud::where('observacion', 'Fecha histórica CNA válida')->firstOrFail();
+        $this->assertSame('2020-01-15', $historicalCna->fecha_pago_realizado->toDateString());
+        $this->assertSame(7200.25, (float) $historicalCna->monto_pagado);
+
+        $this->actingAs($asesor)
+            ->from(route('clientes.show', $dni))
+            ->post(route('clientes.cna.store', $dni), [
+                'fecha_pago_realizado' => '2020-01-15',
+                'monto_pagado' => '8100.75',
+                'operaciones' => ['OPERACION-AJENA'],
+                'observacion' => 'Conservar monto ingresado',
+            ])
+            ->assertRedirect(route('clientes.show', $dni))
+            ->assertSessionHasErrors()
+            ->assertSessionHasInput('monto_pagado', '8100.75');
     }
 
     public function test_cna_workflow_permissions_downloads_and_fallback_are_preserved(): void
@@ -281,7 +358,7 @@ class V3CnaModuleTest extends TestCase
             return;
         }
 
-        $phpWord = new PhpWord();
+        $phpWord = new PhpWord;
         $section = $phpWord->addSection();
         $section->addText('${nro_carta} ${nombre} ${numdoc} ${aprobado_at}');
         $section->addText('${operacion} ${cuenta} ${entidad}');

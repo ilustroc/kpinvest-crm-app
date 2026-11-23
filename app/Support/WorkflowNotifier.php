@@ -2,15 +2,15 @@
 
 namespace App\Support;
 
-use App\Models\CnaSolicitud;
 use App\Models\AsignarCliente;
+use App\Models\CnaSolicitud;
 use App\Models\PromesaPago;
 use App\Models\User;
 use App\Notifications\Workflow\WorkflowActionRequiredNotification;
 use App\Notifications\Workflow\WorkflowStatusNotification;
+use Illuminate\Notifications\Notification;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Notifications\Notification;
 
 class WorkflowNotifier
 {
@@ -18,7 +18,7 @@ class WorkflowNotifier
      * Reutiliza database + broadcast de CNA/Promesas. Una solicitud con varias
      * operaciones llega como una notificación agrupada a cada resolutor.
      *
-     * @param Collection<int, AsignarCliente> $asignaciones
+     * @param  Collection<int, AsignarCliente>  $asignaciones
      */
     public static function asignacionSolicitada(Collection $asignaciones): void
     {
@@ -211,8 +211,8 @@ class WorkflowNotifier
             $cna->id,
             $context,
             'preaprobada',
-            'CNA preaprobada: requiere aprobacion',
-            'Una solicitud CNA preaprobada requiere decision de administracion.',
+            'CNA en espera de aprobación',
+            'Una solicitud CNA requiere decisión de administración.',
             WorkflowMailer::authorizationUrl('cna', $cna->id, $context['dni'], 'preaprobada'),
         );
         self::notifyStatus(
@@ -221,7 +221,7 @@ class WorkflowNotifier
             $cna->id,
             $context,
             'preaprobada',
-            'CNA preaprobada',
+            'CNA en espera de aprobación',
             'La CNA paso a revision de administracion.',
         );
     }

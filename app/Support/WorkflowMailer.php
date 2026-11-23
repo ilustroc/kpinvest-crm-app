@@ -91,7 +91,7 @@ class WorkflowMailer
 
         self::sendInformativeMail(
             $context['asesor'],
-            "[CRM] Promesa ".strtolower($status)." - DNI {$context['dni']} - {$context['cliente']}",
+            '[CRM] Promesa '.strtolower($status)." - DNI {$context['dni']} - {$context['cliente']}",
             "Promesa {$status}",
             $context['promesa_fields'],
             "La promesa fue {$status}.",
@@ -131,27 +131,27 @@ class WorkflowMailer
     public static function cnaPreaprobada(CnaSolicitud $cna): void
     {
         $context = self::cnaContext($cna);
-        $subject = "[CRM] CNA preaprobada - requiere aprobacion - DNI {$context['dni']} - {$context['cliente']}";
+        $subject = "[CRM] CNA en espera de aprobacion - Carta {$cna->nro_carta} - DNI {$context['dni']}";
 
         self::sendActionMail(
             self::adminRecipients(),
             $subject,
-            'CNA preaprobada: requiere aprobacion',
+            'Nueva CNA en espera de aprobación',
             $context['cna_fields'],
             self::authorizationUrl('cna', $cna->id, $cna->dni, 'preaprobada'),
             'Abrir autorización',
-            'La CNA fue preaprobada por supervision y requiere decision de administracion.',
-            'Preaprobada',
+            'Una supervisora registró una CNA que requiere aprobación administrativa.',
+            'En espera de aprobación',
             'CNA',
         );
 
         self::sendInformativeMail(
             $context['asesor'],
-            "[CRM] CNA preaprobada - DNI {$context['dni']} - {$context['cliente']}",
-            'CNA preaprobada',
+            "[CRM] CNA registrada y en espera - Carta {$cna->nro_carta} - DNI {$context['dni']}",
+            'CNA registrada correctamente',
             $context['cna_fields'],
-            'La CNA fue preaprobada y paso a revision de administracion.',
-            'Preaprobada',
+            'Tu solicitud fue registrada y está esperando aprobación administrativa.',
+            'En espera de aprobación',
             'CNA',
         );
     }
@@ -178,10 +178,12 @@ class WorkflowMailer
 
         self::sendInformativeMail(
             $context['asesor'],
-            "[CRM] CNA ".strtolower($status)." - DNI {$context['dni']} - {$context['cliente']}",
+            '[CRM] CNA '.strtolower($status)." - DNI {$context['dni']} - {$context['cliente']}",
             "CNA {$status}",
             $context['cna_fields'],
-            "La CNA fue {$status}.",
+            $approved
+                ? 'Tu solicitud fue aprobada y el documento CNA ya está disponible en el CRM.'
+                : 'Tu solicitud CNA fue rechazada.',
             $status,
             'CNA',
         );
@@ -243,7 +245,11 @@ class WorkflowMailer
             'Cliente' => $cliente ?: '-',
             'Documento' => $doc,
             'Operacion(es)' => $operations ?: '-',
-            'Procede de / asesor' => $asesor?->name ?: '-',
+            'Monto pagado' => $cna->monto_pagado !== null
+                ? 'S/ '.number_format((float) $cna->monto_pagado, 2, '.', ',')
+                : 'No informado',
+            'Fecha de pago realizado' => optional($cna->fecha_pago_realizado)->format('d/m/Y') ?: '-',
+            'Supervisora solicitante' => $asesor?->name ?: '-',
         ];
 
         if ($cna->observacion) {
@@ -258,7 +264,6 @@ class WorkflowMailer
             'asesor' => $asesor,
             'numdoc' => $doc,
             'dni' => $doc,
-            'dni' => (string) $cna->dni,
             'cliente' => $cliente ?: '-',
             'fields' => $fields,
             'cna_fields' => $fields,
