@@ -52,11 +52,12 @@
                 <x-ui.input
                     label="Monto convenio (S/) *"
                     name="monto_convenio"
-                    type="number"
+                    type="text"
                     id="cvTotal"
-                    step="0.01"
-                    min="0.01"
                     inputmode="decimal"
+                    autocomplete="off"
+                    data-promesa-money
+                    value="{{ old('monto_convenio') }}"
                     placeholder="0.00"
                     required
                 />
@@ -82,11 +83,12 @@
                 <x-ui.input
                     label="Monto por cuota (S/)"
                     name="monto_cuota"
-                    type="number"
+                    type="text"
                     id="cvCuota"
-                    step="0.01"
-                    min="0.01"
                     inputmode="decimal"
+                    autocomplete="off"
+                    data-promesa-money
+                    value="{{ old('monto_cuota') }}"
                     placeholder="Opcional"
                 />
                 <x-forms.error name="monto_cuota" />
@@ -168,10 +170,11 @@
                 <x-ui.input
                     label="Monto a cancelar (S/) *"
                     name="monto_cancel"
-                    type="number"
-                    step="0.01"
-                    min="0.01"
+                    type="text"
                     inputmode="decimal"
+                    autocomplete="off"
+                    data-promesa-money
+                    value="{{ old('monto_cancel') }}"
                     placeholder="0.00"
                 />
                 <x-forms.error name="monto_cancel" />

@@ -112,10 +112,43 @@ class V3PromesaModuleTest extends TestCase
             ->assertSee('Tipo de propuesta *')
             ->assertSee('Teléfono de contacto *')
             ->assertSee('Monto convenio (S/) *')
+            ->assertSee('data-promesa-money', false)
             ->assertSee('Generar cronograma')
             ->assertDontSee('Operaciones incluidas')
             ->assertDontSee('Tipo actual')
             ->assertDontSee('Completa las condiciones y revisa el cronograma antes de guardar.');
+    }
+
+    public function test_promesa_backend_normalizes_grouped_money_and_rejects_excess_decimals(): void
+    {
+        Mail::fake();
+
+        $admin = $this->makeUser('administrador');
+        [$dni, $operation] = $this->createClientAccount();
+
+        $this->actingAs($admin)
+            ->post(route('clientes.promesas.store', $dni), [
+                'tipo' => 'cancelacion',
+                'telefono' => '999111222',
+                'operaciones' => [$operation],
+                'fecha_pago' => now('America/Lima')->addDay()->toDateString(),
+                'monto_cancel' => '14,000.50',
+                'nota' => 'Monto agrupado normalizado',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $promesa = PromesaPago::where('nota', 'Monto agrupado normalizado')->firstOrFail();
+        $this->assertSame(14000.50, (float) $promesa->monto);
+
+        $this->actingAs($admin)
+            ->post(route('clientes.promesas.store', $dni), [
+                'tipo' => 'cancelacion',
+                'telefono' => '999111222',
+                'operaciones' => [$operation],
+                'fecha_pago' => now('America/Lima')->addDay()->toDateString(),
+                'monto_cancel' => '10.999',
+            ])
+            ->assertSessionHasErrors('monto_cancel');
     }
 
     public function test_promesa_workflow_permissions_and_states_are_preserved(): void
@@ -271,7 +304,7 @@ class V3PromesaModuleTest extends TestCase
             return;
         }
 
-        $phpWord = new PhpWord();
+        $phpWord = new PhpWord;
         $section = $phpWord->addSection();
         $section->addText('${name} ${id} ${created_at} ${nombre} ${numdoc} ${telefono} ${direccion} ${entidad} ${monto}');
 

@@ -6,6 +6,7 @@ use App\Models\CnaSolicitud;
 use App\Models\User;
 use App\Support\Authorization\Roles;
 use App\Support\WorkflowNotifier;
+use App\Support\WorkflowPerformance;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -71,6 +72,7 @@ class CnaCreationService
         $isSupervisorAuto = $role === Roles::SUPERVISOR;
         $now = now();
 
+        $transactionStartedAt = hrtime(true);
         $solicitud = DB::transaction(function () use (
             $numdoc,
             $data,
@@ -117,9 +119,17 @@ class CnaCreationService
 
             return CnaSolicitud::create($payload);
         });
+        WorkflowPerformance::record('creation_transaction', $transactionStartedAt, [
+            'module' => 'cna',
+            'entity_id' => $solicitud->id,
+        ]);
 
         if ($isAdminAuto) {
-            $this->documents->generateOutputsFromTemplate($solicitud);
+            WorkflowPerformance::measure(
+                'document_generation',
+                ['module' => 'cna', 'entity_id' => $solicitud->id],
+                fn () => $this->documents->generateOutputsFromTemplate($solicitud),
+            );
             WorkflowNotifier::cnaResuelta($solicitud, true);
 
             return [$solicitud, "CNA APROBADA automaticamente. N. {$solicitud->nro_carta}"];

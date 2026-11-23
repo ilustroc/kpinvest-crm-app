@@ -26,6 +26,7 @@ class V3RealtimeNotificationTest extends TestCase
         $this->assertContains('broadcast', $notification->via($user));
         $this->assertSame('Abrir autorizacion', $notification->toBroadcast($user)->data['action_label']);
         $this->assertStringContainsString('/autorizacion', $notification->toBroadcast($user)->data['action_url']);
+        $this->assertTrue($notification->toBroadcast($user)->data['action_required']);
 
         $status = new WorkflowStatusNotification($this->payload('promesa_status', 'Ver estado', '/clientes/12345678'));
 
@@ -79,6 +80,7 @@ class V3RealtimeNotificationTest extends TestCase
             'action_url' => $url,
             'created_by' => 1,
             'created_by_name' => 'Usuario V3',
+            'action_required' => str_ends_with($type, '_action_required'),
         ];
     }
 

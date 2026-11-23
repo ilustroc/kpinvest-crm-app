@@ -37,7 +37,8 @@ class StorePromesaRequest extends FormRequest
         // Normalizar arrays para evitar nulls
         $ops = array_values(array_filter((array) $this->input('operaciones', [])));
         $rawCf = array_values((array) $this->input('cron_fecha', []));
-        $cM = array_values((array) $this->input('cron_monto', []));
+        $normalizeMoney = static fn ($value) => is_string($value) ? str_replace(',', '', trim($value)) : $value;
+        $cM = array_values(array_map($normalizeMoney, (array) $this->input('cron_monto', [])));
 
         // Normalizar fechas de cronograma si vienen en formato dd/mm/yyyy
         $cF = array_map(function ($f) {
@@ -62,6 +63,9 @@ class StorePromesaRequest extends FormRequest
             'operaciones' => $ops,
             'cron_fecha' => $cF,
             'cron_monto' => $cM,
+            'monto_cancel' => $normalizeMoney($this->input('monto_cancel')),
+            'monto_convenio' => $normalizeMoney($this->input('monto_convenio')),
+            'monto_cuota' => $normalizeMoney($this->input('monto_cuota')),
         ]);
     }
 
@@ -85,10 +89,10 @@ class StorePromesaRequest extends FormRequest
                 'date',
                 'after_or_equal:'.$todayLima,
             ],
-            'monto_cancel' => 'exclude_unless:tipo,cancelacion|required|numeric|min:0.01',
+            'monto_cancel' => ['exclude_unless:tipo,cancelacion', 'required', 'numeric', 'min:0.01', 'regex:/^\d+(?:\.\d{1,2})?$/'],
 
             'nro_cuotas' => 'exclude_unless:tipo,convenio,convenio_balon|required|integer|min:1',
-            'monto_convenio' => 'exclude_unless:tipo,convenio,convenio_balon|required|numeric|min:0.01',
+            'monto_convenio' => ['exclude_unless:tipo,convenio,convenio_balon', 'required', 'numeric', 'min:0.01', 'regex:/^\d+(?:\.\d{1,2})?$/'],
             'cron_fecha' => 'exclude_unless:tipo,convenio,convenio_balon|required|array|min:1',
             'cron_fecha.*' => [
                 'exclude_unless:tipo,convenio,convenio_balon',
@@ -97,7 +101,7 @@ class StorePromesaRequest extends FormRequest
                 'after_or_equal:'.$todayLima,
             ],
             'cron_monto' => 'exclude_unless:tipo,convenio,convenio_balon|required|array|min:1',
-            'cron_monto.*' => 'exclude_unless:tipo,convenio,convenio_balon|numeric|min:0.01',
+            'cron_monto.*' => ['exclude_unless:tipo,convenio,convenio_balon', 'numeric', 'min:0.01', 'regex:/^\d+(?:\.\d{1,2})?$/'],
             'cron_balon' => 'exclude_unless:tipo,convenio_balon|nullable|integer|min:1',
         ];
     }

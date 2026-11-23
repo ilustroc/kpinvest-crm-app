@@ -76,6 +76,14 @@ return [
             'replace_placeholders' => true,
         ],
 
+        'workflow_performance' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/workflow-performance.log'),
+            'level' => 'info',
+            'days' => 14,
+            'replace_placeholders' => true,
+        ],
+
         'single' => [
             'driver' => 'single',
             'path' => storage_path('logs/laravel.log'),

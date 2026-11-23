@@ -130,8 +130,9 @@ class V3NotificationModuleTest extends TestCase
             ->assertOk()
             ->assertJsonStructure([
                 'unread_count',
+                'pending_action_count',
                 'notifications' => [
-                    '*' => ['id', 'type', 'title', 'message', 'action_label', 'action_url', 'is_read'],
+                    '*' => ['id', 'type', 'title', 'message', 'action_label', 'action_url', 'is_read', 'action_required'],
                 ],
             ]);
 
@@ -178,6 +179,85 @@ class V3NotificationModuleTest extends TestCase
             ->assertSessionHasNoErrors();
 
         $this->assertActionNotification($asesor, 'cna_status', 'Ver estado', '/clientes/'.$dni, '/autorizacion');
+    }
+
+    public function test_resolved_stages_stop_requesting_actions_while_unread_history_is_preserved(): void
+    {
+        Mail::fake();
+        $this->forceDocxFallback();
+        $this->ensureCnaTemplate();
+
+        [$admin, $supervisor, $asesor] = $this->workflowUsers();
+        [$dni, $operation] = $this->createClientAccount();
+
+        $this->actingAs($asesor)
+            ->post(route('clientes.promesas.store', $dni), $this->promesaPayload($operation, 'Promesa ciclo notificación'))
+            ->assertSessionHasNoErrors();
+        $promesa = PromesaPago::where('nota', 'Promesa ciclo notificación')->firstOrFail();
+        $supervisorAction = $supervisor->fresh()->notifications()
+            ->where('data->type', 'promesa_action_required')
+            ->where('data->entity_id', $promesa->id)
+            ->firstOrFail();
+
+        $this->actingAs($supervisor)
+            ->post(route('autorizacion.preaprobar', $promesa), ['nota_estado' => 'Preaprobación'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertFalse((bool) data_get($supervisorAction->fresh()->data, 'action_required'));
+        $this->assertSame('Ver estado', data_get($supervisorAction->fresh()->data, 'action_label'));
+
+        $this->actingAs($admin)
+            ->getJson(route('notificaciones.unread-count'))
+            ->assertOk()
+            ->assertJsonPath('pending_action_count', 1);
+
+        $this->actingAs($admin)
+            ->postJson(route('notificaciones.leer-todas'))
+            ->assertOk()
+            ->assertJsonPath('unread_count', 0)
+            ->assertJsonPath('pending_action_count', 1);
+
+        $adminAction = $admin->fresh()->notifications()
+            ->where('data->type', 'promesa_action_required')
+            ->where('data->entity_id', $promesa->id)
+            ->firstOrFail();
+
+        $this->actingAs($admin)
+            ->post(route('autorizacion.aprobar', $promesa->fresh()), ['nota_estado' => 'Aprobación final'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertFalse((bool) data_get($adminAction->fresh()->data, 'action_required'));
+        $this->actingAs($admin)
+            ->getJson(route('notificaciones.unread-count'))
+            ->assertOk()
+            ->assertJsonPath('pending_action_count', 0);
+
+        $this->actingAs($asesor)
+            ->post(route('clientes.cna.store', $dni), $this->cnaPayload($operation, 'CNA ciclo notificación'))
+            ->assertSessionHasNoErrors();
+        $cna = CnaSolicitud::where('observacion', 'CNA ciclo notificación')->firstOrFail();
+        $cnaSupervisorAction = $supervisor->fresh()->notifications()
+            ->where('data->type', 'cna_action_required')
+            ->where('data->entity_id', $cna->id)
+            ->firstOrFail();
+
+        $this->actingAs($supervisor)
+            ->post(route('cna.preaprobar', $cna), ['nota_estado' => 'Preaprobación CNA'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertFalse((bool) data_get($cnaSupervisorAction->fresh()->data, 'action_required'));
+
+        $cnaAdminAction = $admin->fresh()->notifications()
+            ->where('data->type', 'cna_action_required')
+            ->where('data->entity_id', $cna->id)
+            ->firstOrFail();
+
+        $this->actingAs($admin)
+            ->post(route('cna.aprobar', $cna->fresh()), ['nota_estado' => 'Aprobación CNA'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertFalse((bool) data_get($cnaAdminAction->fresh()->data, 'action_required'));
+        $this->filesToDelete[] = storage_path('app/'.$cna->fresh()->docx_path);
     }
 
     private function assertActionNotification(
@@ -347,7 +427,7 @@ class V3NotificationModuleTest extends TestCase
             return;
         }
 
-        $phpWord = new PhpWord();
+        $phpWord = new PhpWord;
         $section = $phpWord->addSection();
         $section->addText('${nro_carta} ${nombre} ${numdoc} ${aprobado_at}');
         $section->addText('${operacion} ${cuenta} ${entidad}');

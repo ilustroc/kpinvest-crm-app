@@ -1,6 +1,10 @@
-import { $, $$ } from '../../core/dom';
-import { formatMoney } from '../../core/money';
-import { notify } from '../../core/toast';
+import { $, $$ } from '../../core/dom.js';
+import { formatMoney } from '../../core/money.js';
+import { notify } from '../../core/toast.js';
+import { formatCnaMoneyEdit } from '../cna/form.js';
+import { formatPromesaMoneyOnBlur, normalizePromesaMoney } from './money.js';
+
+const PROMESA_MONEY_ERROR = 'Ingresa un monto mayor que cero y con máximo dos decimales.';
 
 function getTodayLimaString() {
     return new Intl.DateTimeFormat('en-CA', {
@@ -23,6 +27,42 @@ function fixed(value) {
 
 function displayMoney(value) {
     return formatMoney(value, 'PEN');
+}
+
+function bindMoneyInput(input) {
+    if (!input || input.dataset.moneyInited === '1') return;
+
+    input.dataset.moneyInited = '1';
+
+    const validate = () => {
+        const value = input.value.trim();
+        const valid = value === '' || normalizePromesaMoney(value) !== null;
+        input.setCustomValidity(valid ? '' : PROMESA_MONEY_ERROR);
+
+        return valid;
+    };
+
+    input.addEventListener('input', (event) => {
+        const caret = input.selectionStart ?? input.value.length;
+        const result = formatCnaMoneyEdit(input.value, caret, event.inputType === 'insertFromPaste');
+
+        if (result.valid) {
+            input.value = result.value;
+            input.setSelectionRange(result.caret, result.caret);
+        }
+
+        validate();
+    });
+
+    input.addEventListener('blur', () => {
+        const formatted = formatPromesaMoneyOnBlur(input.value);
+        if (formatted !== null) input.value = formatted;
+        validate();
+    });
+
+    const initial = formatPromesaMoneyOnBlur(input.value);
+    if (initial !== null) input.value = initial;
+    validate();
 }
 
 function addMonthsNoOverflow(base, months) {
@@ -76,6 +116,9 @@ export function setupPromesaForm(root) {
     const phoneInput = $('#telefonoPropuesta', root);
     const cancelDateInput = $('#fechaPagoCancel', root);
     const todayLima = getTodayLimaString();
+    const staticMoneyInputs = $$('[data-promesa-money]', root);
+
+    staticMoneyInputs.forEach(bindMoneyInput);
 
     if (phoneInput) {
         phoneInput.setAttribute('maxlength', '9');
@@ -196,7 +239,7 @@ export function setupPromesaForm(root) {
             sum += numberValue(amount);
 
             hidden?.appendChild(createHidden('cron_fecha[]', date));
-            hidden?.appendChild(createHidden('cron_monto[]', amount));
+            hidden?.appendChild(createHidden('cron_monto[]', normalizePromesaMoney(amount) ?? amount));
         });
 
         if (sumNode) sumNode.textContent = displayMoney(sum);
@@ -257,7 +300,7 @@ export function setupPromesaForm(root) {
                 <td class="whitespace-nowrap border-t border-kp-border px-3 py-2">
                     <div class="relative min-w-[110px]">
                         <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-slate-400">S/</span>
-                        <input type="number" step="0.01" min="0.01" inputmode="decimal" class="cr-monto h-8 w-full rounded-md border border-kp-border bg-white pl-7 pr-2 text-right text-[12px] tabular-nums text-kp-ink shadow-[0_1px_1px_rgba(16,24,40,0.02)] transition hover:border-slate-300 kp-focus">
+                        <input type="text" inputmode="decimal" autocomplete="off" class="cr-monto h-8 w-full rounded-md border border-kp-border bg-white pl-7 pr-2 text-right text-[12px] tabular-nums text-kp-ink shadow-[0_1px_1px_rgba(16,24,40,0.02)] transition hover:border-slate-300 kp-focus">
                     </div>
                 </td>
                 <td class="whitespace-nowrap border-t border-kp-border px-3 py-2 text-center">
@@ -269,7 +312,10 @@ export function setupPromesaForm(root) {
             const amountInput = row.querySelector('.cr-monto');
 
             if (dateInput) dateInput.value = previousRow.date || '';
-            if (amountInput) amountInput.value = previousRow.amount || '';
+            if (amountInput) {
+                amountInput.value = previousRow.amount || '';
+                bindMoneyInput(amountInput);
+            }
 
             tableBody.appendChild(row);
         }
@@ -342,7 +388,9 @@ export function setupPromesaForm(root) {
             }
 
             if (amount) {
-                amount.value = fixed(requestedQuota > 0 ? requestedQuota : conventionTotal / rows.length);
+                amount.value = formatPromesaMoneyOnBlur(
+                    fixed(requestedQuota > 0 ? requestedQuota : conventionTotal / rows.length),
+                );
             }
         });
 
@@ -406,6 +454,21 @@ export function setupPromesaForm(root) {
         const type = String(typeSelect?.value || '').toLowerCase();
         const convention = type === 'convenio' || type === 'convenio_balon';
 
+        const moneyInputs = [
+            ...staticMoneyInputs,
+            ...Array.from(tableBody?.querySelectorAll('.cr-monto') || []),
+        ];
+        const invalidMoneyInput = moneyInputs.find((input) => input.value.trim() !== '' && normalizePromesaMoney(input.value) === null);
+
+        if (invalidMoneyInput) {
+            event.preventDefault();
+            event.stopPropagation();
+            invalidMoneyInput.setCustomValidity(PROMESA_MONEY_ERROR);
+            invalidMoneyInput.reportValidity();
+            invalidMoneyInput.focus();
+            return;
+        }
+
         // 1. Validación estricta de teléfono: ^9[0-9]{8}$
         const phone = phoneInput?.value?.trim() || '';
         if (!/^9[0-9]{8}$/.test(phone)) {
@@ -426,6 +489,10 @@ export function setupPromesaForm(root) {
                 cancelDateInput?.focus();
                 return;
             }
+
+            moneyInputs.forEach((input) => {
+                if (input.value.trim() !== '') input.value = normalizePromesaMoney(input.value);
+            });
             return;
         }
 
@@ -443,6 +510,10 @@ export function setupPromesaForm(root) {
             pastDateRow.querySelector('.cr-fecha')?.focus();
             return;
         }
+
+        moneyInputs.forEach((input) => {
+            if (input.value.trim() !== '') input.value = normalizePromesaMoney(input.value);
+        });
 
         if (balloonInput) {
             const rowCount = rows.length || 0;

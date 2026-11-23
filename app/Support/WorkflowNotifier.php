@@ -8,6 +8,7 @@ use App\Models\PromesaPago;
 use App\Models\User;
 use App\Notifications\Workflow\WorkflowActionRequiredNotification;
 use App\Notifications\Workflow\WorkflowStatusNotification;
+use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -125,6 +126,7 @@ class WorkflowNotifier
     {
         $context = WorkflowMailer::promesaContext($promesa);
 
+        self::resolvePreviousActions('promesa', (int) $promesa->id, $context);
         self::safeMail(fn () => WorkflowMailer::promesaPreaprobada($promesa), ['promesa_id' => $promesa->id]);
         self::notifyActionRequired(
             WorkflowMailer::adminRecipientUsers(),
@@ -151,6 +153,7 @@ class WorkflowNotifier
     {
         $context = WorkflowMailer::promesaContext($promesa, $note);
 
+        self::resolvePreviousActions('promesa', (int) $promesa->id, $context);
         self::safeMail(fn () => WorkflowMailer::promesaRechazadaSup($promesa, $note), ['promesa_id' => $promesa->id]);
         self::notifyStatus(
             $context['asesor'],
@@ -170,6 +173,7 @@ class WorkflowNotifier
         $title = $approved ? 'Promesa aprobada' : 'Promesa rechazada';
         $message = $approved ? 'La promesa fue aprobada.' : 'La promesa fue rechazada.';
 
+        self::resolvePreviousActions('promesa', (int) $promesa->id, $context);
         self::safeMail(fn () => WorkflowMailer::promesaResuelta($promesa, $approved, $note), ['promesa_id' => $promesa->id]);
         self::notifyStatus($context['asesor'], 'promesa', $promesa->id, $context, $status, $title, $message);
     }
@@ -204,6 +208,7 @@ class WorkflowNotifier
     {
         $context = WorkflowMailer::cnaContext($cna);
 
+        self::resolvePreviousActions('cna', (int) $cna->id, $context);
         self::safeMail(fn () => WorkflowMailer::cnaPreaprobada($cna), ['cna_id' => $cna->id]);
         self::notifyActionRequired(
             WorkflowMailer::adminRecipientUsers(),
@@ -230,6 +235,7 @@ class WorkflowNotifier
     {
         $context = WorkflowMailer::cnaContext($cna, $note);
 
+        self::resolvePreviousActions('cna', (int) $cna->id, $context);
         self::safeMail(fn () => WorkflowMailer::cnaRechazadaSup($cna, $note), ['cna_id' => $cna->id]);
         self::notifyStatus(
             $context['asesor'],
@@ -249,6 +255,7 @@ class WorkflowNotifier
         $title = $approved ? 'CNA aprobada' : 'CNA rechazada';
         $message = $approved ? 'La CNA fue aprobada.' : 'La CNA fue rechazada.';
 
+        self::resolvePreviousActions('cna', (int) $cna->id, $context);
         self::safeMail(fn () => WorkflowMailer::cnaResuelta($cna, $approved, $note), ['cna_id' => $cna->id]);
         self::notifyStatus($context['asesor'], 'cna', $cna->id, $context, $status, $title, $message);
     }
@@ -272,6 +279,7 @@ class WorkflowNotifier
                 'module' => $module,
                 'entity_id' => $entityId,
                 'type' => $payload['type'],
+                'estado' => $estado,
             ]));
     }
 
@@ -295,6 +303,7 @@ class WorkflowNotifier
             'module' => $module,
             'entity_id' => $entityId,
             'type' => $payload['type'],
+            'estado' => $estado,
         ]);
     }
 
@@ -325,13 +334,25 @@ class WorkflowNotifier
             'action_url' => $actionUrl,
             'created_by' => $asesor?->id,
             'created_by_name' => $asesor?->name,
+            'action_required' => $actionRequired,
         ];
     }
 
     private static function safeMail(callable $callback, array $context = []): void
     {
+        if ((bool) config('workflow.defer_mail_after_response', false) && ! app()->runningInConsole()) {
+            app()->terminating(fn () => self::runMail($callback, $context));
+
+            return;
+        }
+
+        self::runMail($callback, $context);
+    }
+
+    private static function runMail(callable $callback, array $context): void
+    {
         try {
-            $callback();
+            WorkflowPerformance::measure('mail', $context, $callback);
         } catch (\Throwable $e) {
             Log::error('WorkflowMailer error', $context + [
                 'msg' => $e->getMessage(),
@@ -344,7 +365,22 @@ class WorkflowNotifier
     private static function notifyUser(User $user, Notification $notification, array $context = []): void
     {
         try {
-            $user->notify($notification);
+            $duplicate = $user->notifications()
+                ->where('data->module', $context['module'] ?? '')
+                ->where('data->entity_id', $context['entity_id'] ?? 0)
+                ->where('data->type', $context['type'] ?? '')
+                ->where('data->estado', $context['estado'] ?? '')
+                ->exists();
+
+            if ($duplicate) {
+                return;
+            }
+
+            WorkflowPerformance::measure(
+                'database_and_broadcast_notification',
+                $context + ['user_id' => $user->id],
+                fn () => $user->notify($notification),
+            );
         } catch (\Throwable $e) {
             Log::error('WorkflowNotification error', $context + [
                 'user_id' => $user->id,
@@ -353,5 +389,29 @@ class WorkflowNotifier
                 'line' => $e->getLine(),
             ]);
         }
+    }
+
+    private static function resolvePreviousActions(string $module, int $entityId, array $context): void
+    {
+        $documento = (string) ($context['dni'] ?? $context['numdoc'] ?? '');
+
+        DatabaseNotification::query()
+            ->where('data->type', $module.'_action_required')
+            ->where('data->entity_id', $entityId)
+            ->get()
+            ->each(function (DatabaseNotification $notification) use ($documento): void {
+                $data = (array) $notification->data;
+
+                if (($data['action_required'] ?? true) === false) {
+                    return;
+                }
+
+                $data['action_required'] = false;
+                $data['action_label'] = 'Ver estado';
+                $data['action_url'] = WorkflowMailer::statusUrl($documento);
+                $data['resolved_at'] = now()->toISOString();
+                $notification->data = $data;
+                $notification->save();
+            });
     }
 }

@@ -8,9 +8,7 @@ use Illuminate\Http\Request;
 
 class NotificationController extends Controller
 {
-    public function __construct(private readonly UserNotificationService $notifications)
-    {
-    }
+    public function __construct(private readonly UserNotificationService $notifications) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -21,9 +19,7 @@ class NotificationController extends Controller
 
     public function unreadCount(Request $request): JsonResponse
     {
-        return response()->json([
-            'unread_count' => $this->notifications->unreadCount($request->user()),
-        ]);
+        return response()->json($this->notifications->counts($request->user()));
     }
 
     public function markAsRead(Request $request, string $id): JsonResponse
@@ -35,8 +31,6 @@ class NotificationController extends Controller
 
     public function markAllAsRead(Request $request): JsonResponse
     {
-        return response()->json([
-            'unread_count' => $this->notifications->markAllAsRead($request->user()),
-        ]);
+        return response()->json($this->notifications->markAllAsRead($request->user()));
     }
 }

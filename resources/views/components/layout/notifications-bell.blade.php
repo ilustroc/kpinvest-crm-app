@@ -34,6 +34,9 @@
             <div>
                 <h2 class="text-[13px] font-semibold text-kp-ink">Notificaciones</h2>
                 <p class="mt-0.5 text-[11px] text-kp-muted">Promesas y CNA pendientes o actualizadas.</p>
+                <p class="mt-1 text-[10px] font-semibold text-slate-500" data-notifications-summary>
+                    0 no leídas · 0 acciones pendientes
+                </p>
             </div>
             <button
                 type="button"
@@ -59,7 +62,7 @@
                 </svg>
             </div>
             <p class="text-[13px] font-semibold text-kp-ink">Todo al día</p>
-            <p class="mt-1 text-[11px] text-kp-muted">No tienes notificaciones pendientes.</p>
+            <p class="mt-1 text-[11px] text-kp-muted">No tienes notificaciones registradas.</p>
         </div>
     </section>
 </div>

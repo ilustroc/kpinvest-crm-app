@@ -8,6 +8,7 @@ use App\Models\PromesaOperacion;
 use App\Models\PromesaPago;
 use App\Support\Authorization\Roles;
 use App\Support\WorkflowNotifier;
+use App\Support\WorkflowPerformance;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -40,6 +41,7 @@ class PromesaCreationService
             throw new \DomainException('Las operaciones seleccionadas no corresponden al cliente.');
         }
 
+        $transactionStartedAt = hrtime(true);
         DB::beginTransaction();
 
         try {
@@ -92,6 +94,10 @@ class PromesaCreationService
             $this->createQuotas($promesa, $request, $dates, $amounts);
 
             DB::commit();
+            WorkflowPerformance::record('creation_transaction', $transactionStartedAt, [
+                'module' => 'promesa',
+                'entity_id' => $promesa->id,
+            ]);
 
             $this->notifyCreation($promesa, $role);
 
