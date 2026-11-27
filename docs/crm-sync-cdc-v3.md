@@ -1,5 +1,7 @@
 # KP INVEST CRM — Piloto CDC de asignaciones
 
+La operación en `u480021566_kpinvest_bd` tiene un procedimiento específico con doble confirmación de DDL. [Activación en producción](crm-sync-cdc-produccion.md)
+
 ## Diagnóstico y alcance
 
 Base de código revisada: `7c295f3`, rama `codex/cna-formato-monetario`, sin cambios pendientes al iniciar. No se encontró otra rama CDC o sync en las referencias locales ni en la consulta de ramas de origen. El sincronizador del VPS y los procedimientos de reportes no forman parte de este checkout.
