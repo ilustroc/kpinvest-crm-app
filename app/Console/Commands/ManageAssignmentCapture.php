@@ -10,7 +10,8 @@ use RuntimeException;
 class ManageAssignmentCapture extends Command
 {
     protected $signature = 'crm:cdc {action : install, status o disable}
-        {--confirm-database= : Confirmar la base exacta para DDL con las escrituras pausadas}';
+        {--confirm-database= : Confirmar la base exacta para DDL con las escrituras pausadas}
+        {--confirm-production= : En producción repetir la acción exacta, install o disable}';
 
     protected $description = 'Administra exclusivamente el piloto MariaDB de captura de asignaciones';
 
@@ -34,9 +35,9 @@ class ManageAssignmentCapture extends Command
         try {
             $capture = new AssignmentCapture($connection->getPdo(), $database, app()->environment());
             $result = match ($action) {
-                'install' => $capture->install(),
+                'install' => $capture->install($this->option('confirm-production')),
                 'status' => $capture->status(),
-                'disable' => $capture->disable(),
+                'disable' => $capture->disable($this->option('confirm-production')),
             };
             $this->line(json_encode($result, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
 
