@@ -7,6 +7,10 @@ use RuntimeException;
 
 final class AssignmentCapture
 {
+    private const PRODUCTION_DATABASE = 'u480021566_kpinvest_bd';
+
+    private const STAGING_DATABASE = 'u480021566_prueba';
+
     private const TEST_DATABASE = 'kp_crm_cdc_testing';
 
     private readonly string $database;
@@ -14,8 +18,8 @@ final class AssignmentCapture
     public function __construct(private readonly PDO $pdo, string $expectedDatabase, string $environment)
     {
         $test = $expectedDatabase === self::TEST_DATABASE && in_array($environment, ['local', 'testing'], true);
-        if (! $test && $expectedDatabase !== 'u480021566_prueba') {
-            throw new RuntimeException('CDC piloto solo admite u480021566_prueba o la base local aislada kp_crm_cdc_testing.');
+        if (! $test && ! in_array($expectedDatabase, [self::STAGING_DATABASE, self::PRODUCTION_DATABASE], true)) {
+            throw new RuntimeException('Base no autorizada para CDC. Se admiten las bases exactas de producción, pruebas y la base local aislada.');
         }
 
         $actualDatabase = $pdo->query('SELECT DATABASE()')->fetchColumn();
@@ -81,9 +85,9 @@ final class AssignmentCapture
         ];
     }
 
-    public function install(): array
+    public function install(?string $productionConfirmation = null): array
     {
-        return $this->withLock(function (): array {
+        return $this->withDdlLock('install', $productionConfirmation, function (): array {
             $status = $this->status();
             if ($status['schema_error'] !== null) {
                 throw new RuntimeException($status['schema_error']);
@@ -120,9 +124,9 @@ final class AssignmentCapture
         });
     }
 
-    public function disable(): array
+    public function disable(?string $productionConfirmation = null): array
     {
-        return $this->withLock(function (): array {
+        return $this->withDdlLock('disable', $productionConfirmation, function (): array {
             $status = $this->status();
             if ($status['epoch'] !== null) {
                 $this->pdo->exec('UPDATE crm_sync_state SET capture_active = 0 WHERE id = 1');
@@ -217,8 +221,11 @@ final class AssignmentCapture
         }
     }
 
-    private function withLock(callable $callback): array
+    private function withDdlLock(string $action, ?string $productionConfirmation, callable $callback): array
     {
+        if ($this->database === self::PRODUCTION_DATABASE && $productionConfirmation !== $action) {
+            throw new RuntimeException("El DDL en producción requiere --confirm-production={$action}.");
+        }
         if ($this->pdo->inTransaction()) {
             throw new RuntimeException('La administración CDC usa DDL y requiere una sesión sin transacción.');
         }

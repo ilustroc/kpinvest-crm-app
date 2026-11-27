@@ -255,9 +255,9 @@ class AssignmentCaptureTest extends TestCase
         }
     }
 
-    public function test_installer_rejects_production_and_actual_database_mismatch(): void
+    public function test_installer_rejects_unauthorized_names_and_actual_database_mismatch(): void
     {
-        foreach (['u480021566_kpinvest_bd', 'u480021566_prueba'] as $wrongName) {
+        foreach (['u480021566_kpinvest_bd', 'u480021566_prueba', 'u480021566_kpinvest_bd_backup'] as $wrongName) {
             try {
                 new AssignmentCapture($this->source, $wrongName, 'testing');
                 $this->fail('El instalador aceptó una base distinta.');
@@ -266,6 +266,66 @@ class AssignmentCaptureTest extends TestCase
             }
         }
         $this->artisan('crm:cdc', ['action' => 'disable'])->assertExitCode(2);
+    }
+
+    public function test_production_named_fixture_requires_both_confirmations_and_preserves_history_and_queue(): void
+    {
+        if (getenv('CRM_CDC_TEST_PRODUCTION_SCHEMA') !== '1') {
+            $this->markTestSkipped('Preparar la base de nombre productivo únicamente en el servidor sintético desechable.');
+        }
+
+        $database = 'u480021566_kpinvest_bd';
+        $connection = array_replace(config('database.connections.cdc_test'), ['database' => $database]);
+        config(['database.connections.cdc_production_fixture' => $connection]);
+        $fixture = DB::connection('cdc_production_fixture');
+        $this->assertTrue($fixture->getSchemaBuilder()->hasTable('crm_cdc_isolated_fixture'), 'Falta la marca de la base sintética.');
+        $this->assertFalse($fixture->getSchemaBuilder()->hasTable('crm_sync_dirty'), 'Usar una base sintética recién migrada.');
+        DB::setDefaultConnection('cdc_production_fixture');
+        try {
+            $historicalId = $this->insertAssignment(['estado' => 'aprobada', 'name' => 'Histórico sintético']);
+            $historical = DB::table('asignar_clientes')->find($historicalId);
+            $this->artisan('crm:cdc', ['action' => 'status'])->assertExitCode(1);
+            $this->artisan('crm:cdc', [
+                'action' => 'install', '--confirm-production' => 'install',
+            ])->expectsOutput('Se requiere --confirm-database con el nombre exacto de la conexión.')->assertExitCode(2);
+            foreach ([[], ['--confirm-production' => 'disable'], ['--confirm-production' => 'Install']] as $option) {
+                $this->artisan('crm:cdc', ['action' => 'install', '--confirm-database' => $database] + $option)
+                    ->expectsOutput('El DDL en producción requiere --confirm-production=install.')->assertExitCode(1);
+            }
+            $this->assertFalse($fixture->getSchemaBuilder()->hasTable('crm_sync_dirty'));
+            $this->assertFalse($fixture->getSchemaBuilder()->hasTable('crm_sync_state'));
+            $this->assertEquals($historical, DB::table('asignar_clientes')->find($historicalId));
+
+            $this->artisan('crm:cdc', [
+                'action' => 'install', '--confirm-database' => $database, '--confirm-production' => 'install',
+            ])->assertExitCode(0);
+            $this->assertSame(0, DB::table('crm_sync_dirty')->count());
+            $this->assertEquals($historical, DB::table('asignar_clientes')->find($historicalId));
+            $id = $this->insertAssignment();
+            $revision = $this->revision($id);
+            $this->assertNotNull($revision);
+            $state = DB::table('crm_sync_state')->first();
+
+            $this->artisan('crm:cdc', ['action' => 'status'])->assertExitCode(0);
+            foreach ([[], ['--confirm-production' => 'install']] as $option) {
+                $this->artisan('crm:cdc', ['action' => 'disable', '--confirm-database' => $database] + $option)
+                    ->expectsOutput('El DDL en producción requiere --confirm-production=disable.')->assertExitCode(1);
+            }
+            $this->assertSame($revision, $this->revision($id));
+            $this->assertEquals($state, DB::table('crm_sync_state')->first());
+            $this->artisan('crm:cdc', ['action' => 'status'])->assertExitCode(0);
+
+            $this->artisan('crm:cdc', [
+                'action' => 'disable', '--confirm-database' => $database, '--confirm-production' => 'disable',
+            ])->assertExitCode(0);
+            $status = (new AssignmentCapture($fixture->getPdo(), $database, 'testing'))->status();
+            $this->assertFalse($status['ready']);
+            $this->assertSame([], $status['installed_triggers']);
+            $this->assertSame($revision, $this->revision($id));
+            $this->assertEquals($historical, DB::table('asignar_clientes')->find($historicalId));
+        } finally {
+            DB::setDefaultConnection('cdc_test');
+        }
     }
 
     public function test_ack_consumer_has_no_direct_writes_or_secret_access(): void
