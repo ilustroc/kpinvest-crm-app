@@ -1,0 +1,40 @@
+name: CDC ACK v2 MariaDB contract
+
+on:
+  push:
+    branches: [feature/crm-sync-cdc-v3]
+  pull_request:
+    branches: [main]
+
+jobs:
+  ack-v2:
+    runs-on: ubuntu-24.04
+    services:
+      mariadb:
+        image: mariadb:11.8.9
+        env:
+          MARIADB_ROOT_PASSWORD: fixture_only
+        ports: [3306:3306]
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, mbstring, xml, gd, zip, bcmath, intl
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Exact Rust contract and PHP syntax
+        run: |
+          php -l app/Services/Cdc/BatchAckV2.php
+          php -l app/Console/Commands/ManageBatchAckV2.php
+          php -l tests/Feature/BatchAckV2Test.php
+      - name: Real MariaDB 11.8.9 ACK tests
+        env:
+          CRM_ACK_V2_TEST_HOST: 127.0.0.1
+          CRM_ACK_V2_TEST_PORT: 3306
+          CRM_ACK_V2_TEST_USER: root
+          CRM_ACK_V2_TEST_PASSWORD: fixture_only
+        run: php artisan test tests/Feature/BatchAckV2Test.php --stop-on-failure
