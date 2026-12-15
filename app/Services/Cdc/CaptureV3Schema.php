@@ -12,6 +12,8 @@ final class CaptureV3Schema
 
     public const ACK = 'crm_sync_ack_batch_v3';
 
+    public const PREVIOUS_USERS_EMAIL_HASH = '148abc84107eb0d99c14ce0ea04f1fc0d7b8c2c990e1a1734b235c40f46ded9f';
+
     public const TABLES = [
         self::DIRTY => <<<'SQL'
             CREATE TABLE crm_sync_dirty_v3 (
@@ -68,6 +70,27 @@ final class CaptureV3Schema
         }
 
         return $triggers;
+    }
+
+    public function previousUsersUpdateTriggerBody(): string
+    {
+        $definition = $this->manifest['tables']['users'];
+        $kind = $definition['key']['kind'];
+        $new = $this->mark('users', $kind, 'NEW.id');
+        $old = $this->mark('users', $kind, 'OLD.id');
+        $columns = array_values(array_filter(
+            array_keys($definition['columns']),
+            fn (string $column): bool => $column !== 'email',
+        ));
+        $changed = implode(' OR ', array_map(
+            fn (string $column): string => "NOT (BINARY OLD.`{$column}` <=> BINARY NEW.`{$column}`)",
+            $columns,
+        ));
+
+        return "BEGIN
+                IF NOT (BINARY OLD.id <=> BINARY NEW.id) THEN {$old}; END IF;
+                IF {$changed} THEN {$new}; END IF;
+            END";
     }
 
     public function ackBody(): string

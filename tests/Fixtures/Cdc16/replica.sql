@@ -9,6 +9,7 @@ CREATE TABLE `migrations` (
 CREATE TABLE `users` (
   `id` bigint unsigned NOT NULL,
   `name` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `email` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `role` enum('administrador','supervisor','asesor','soporte') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `supervisor_id` bigint unsigned DEFAULT NULL,
   `active` tinyint(1) NOT NULL,

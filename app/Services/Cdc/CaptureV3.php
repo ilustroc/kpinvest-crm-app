@@ -100,8 +100,31 @@ final class CaptureV3
     {
         return $this->withLock('install', $confirm, function (): array {
             $status = $this->diagnose();
-            if ($status['schema_errors'] || $status['drift']) {
+            if ($status['schema_errors']) {
                 throw new RuntimeException('Deriva en CDC-16 o en el origen. Consultar diagnose.');
+            }
+            if ($status['drift']) {
+                if (! $this->canUpgradeUsersEmailInPlace($status)) {
+                    throw new RuntimeException('Deriva en CDC-16 o en el origen. Consultar diagnose.');
+                }
+                if (str_contains((string) $this->pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn(), 'PAD_CHAR_TO_FULL_LENGTH')) {
+                    throw new RuntimeException('CDC-16 requiere SQL mode sin PAD_CHAR_TO_FULL_LENGTH.');
+                }
+                if (in_array('crm_cdc_v3_users_au', $status['drift'], true)) {
+                    [$table, $timing, $event, $body] = $this->schema->triggers()['crm_cdc_v3_users_au'];
+                    $this->pdo->exec('DROP TRIGGER `crm_cdc_v3_users_au`');
+                    $this->pdo->exec("CREATE TRIGGER `crm_cdc_v3_users_au` {$timing} {$event} ON `{$table}` FOR EACH ROW {$body}");
+                }
+                if (in_array('manifest_sha256', $status['drift'], true)) {
+                    $statement = $this->pdo->prepare('UPDATE crm_sync_state_v3 SET manifest_sha256=? WHERE id=1');
+                    $statement->execute([$this->schema->hash]);
+                }
+                $after = $this->diagnose();
+                if ($after['schema_errors'] || $after['drift'] || $after['missing'] || ! $after['ready']) {
+                    throw new RuntimeException('Instalación CDC-16 incompleta. Mantener la pausa y consultar diagnose.');
+                }
+
+                return $after;
             }
             if ($status['ready']) {
                 return $status;
@@ -152,6 +175,35 @@ final class CaptureV3
 
             return $this->diagnose();
         });
+    }
+
+    private function canUpgradeUsersEmailInPlace(array $status): bool
+    {
+        if ($status['missing'] !== [] || $status['capture_active'] !== 1 || $status['epoch'] === null) {
+            return false;
+        }
+        $allowedDrift = ['crm_cdc_v3_users_au', 'manifest_sha256'];
+        if (array_diff($status['drift'], $allowedDrift) !== []) {
+            return false;
+        }
+        if (in_array('manifest_sha256', $status['drift'], true)) {
+            $state = $this->rows('SELECT manifest_sha256 FROM crm_sync_state_v3 WHERE id=1')[0] ?? null;
+            if (! $state || $state['manifest_sha256'] !== CaptureV3Schema::PREVIOUS_USERS_EMAIL_HASH) {
+                return false;
+            }
+        }
+        if (in_array('crm_cdc_v3_users_au', $status['drift'], true)) {
+            $trigger = $this->rows("SELECT EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, ACTION_STATEMENT, SQL_MODE
+                FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='crm_cdc_v3_users_au'")[0] ?? null;
+            if (! $trigger
+                || [$trigger['EVENT_OBJECT_TABLE'], $trigger['ACTION_TIMING'], $trigger['EVENT_MANIPULATION']] !== ['users', 'AFTER', 'UPDATE']
+                || str_contains($trigger['SQL_MODE'], 'PAD_CHAR_TO_FULL_LENGTH')
+                || $this->sql($trigger['ACTION_STATEMENT']) !== $this->sql($this->schema->previousUsersUpdateTriggerBody())) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function validControlTable(string $name): bool

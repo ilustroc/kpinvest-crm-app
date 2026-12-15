@@ -1,6 +1,6 @@
 # CDC-16 · Contrato de transporte v3
 
-Este contrato define el origen Laravel/MariaDB y la interfaz para Antigravity. El manifiesto compartido fija las 194 columnas autorizadas, los tipos de ambos extremos, las PK y las 16 FK físicas. Sus tablas están en orden topológico de inserción. [Manifiesto v3](../resources/sql/cdc/manifest-v3.json)
+Este contrato define el origen Laravel/MariaDB y la interfaz para Antigravity. El manifiesto compartido fija las 195 columnas autorizadas, los tipos de ambos extremos, las PK y las 16 FK físicas. Sus tablas están en orden topológico de inserción. [Manifiesto v3](../resources/sql/cdc/manifest-v3.json)
 
 Se cruzaron `KP_RUST16_Contrato.md`, `KP_ORIGEN_ESTRUCTURA.sql` y `KP_REPLICA_ESTRUCTURA.sql`; los hashes de ambos dumps coinciden con el contrato y constan en el manifiesto. El SHA-256 del Markdown de entrada es `d4663645b8e42f59b6e0d1493d2a79dbfb0014bc82d9abcdcc500b0f725920ac`. Las fixtures contienen el DDL derivado para las 16 tablas y filas sintéticas separadas. [Fixtures](../tests/Fixtures/Cdc16/)
 
@@ -89,6 +89,6 @@ Verificar `capture_active=0`, cero triggers v3 y colas preservadas. Un trigger d
 
 ## Validación y límites
 
-La suite cruza MariaDB 11.8.9 y MySQL 8.0.46. Prueba CRUD de las 16 tablas, round-trip de 194 columnas, las 16 FK, cambios de PK, rollback, concurrencia, recuperación de ACK, collation, permisos y un cierre observado con lote inicial de una clave. El benchmark sintético mide escrituras en origen y ACK local; quedan la implementación y validación de Rust, el verificador integral de baseline y las mediciones SSH/Hostinger con distribución real. [Pruebas Laravel](../tests/Feature/CaptureV3Test.php) · [GitHub Actions](../.github/workflows/cdc16.yml)
+La suite cruza MariaDB 11.8.9 y MySQL 8.0.46. Prueba CRUD de las 16 tablas, round-trip de 195 columnas, las 16 FK, cambios de PK, rollback, concurrencia, recuperación de ACK, collation, permisos y un cierre observado con lote inicial de una clave. El benchmark sintético mide escrituras en origen y ACK local; quedan la implementación y validación de Rust, el verificador integral de baseline y las mediciones SSH/Hostinger con distribución real. [Pruebas Laravel](../tests/Feature/CaptureV3Test.php) · [GitHub Actions](../.github/workflows/cdc16.yml)
 
 La prueba de referencia con ambos juegos de triggers activos midió 4.48, 17.45, 32.35 y 356.67 ms para INSERT de 100, 500, 1,000 y 10,000 asignaciones, respectivamente; 192.08 ms para 10,000 CCD; 12.00 ms para fanout de 1,000 pagos; y 760.52 ms para un ACK de 500. Pico de PHP: 32 MiB durante la suite. Son muestras locales de un servidor desechable, sin latencia SSH, carga histórica, commit de negocio ni refresco de reportes. No establecen un SLA.

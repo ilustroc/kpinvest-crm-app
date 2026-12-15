@@ -39,9 +39,12 @@ final class CaptureV3Test extends TestCase
     {
         $manifest = $this->schema->manifest;
         $this->assertCount(16, $manifest['tables']);
-        $this->assertSame(194, array_sum(array_map(fn ($table) => count($table['columns']), $manifest['tables'])));
+        $this->assertSame(195, array_sum(array_map(fn ($table) => count($table['columns']), $manifest['tables'])));
+        $this->assertSame('65002982193c44f0fc71c4547354400ff9054e399ab416d80d76c32b6448223c', $this->schema->hash);
         $this->assertCount(16, $manifest['relationships']);
-        $this->assertCount(48, $this->admin->diagnose()['triggers']);
+        $diagnosed = $this->admin->diagnose();
+        $this->assertSame('65002982193c44f0fc71c4547354400ff9054e399ab416d80d76c32b6448223c', $diagnosed['manifest_sha256']);
+        $this->assertCount(48, $diagnosed['triggers']);
         $this->assertSame('preexisting-fixture', $this->businessValue('migrations', '40000', 'migration'));
         $this->assertNull($this->item('migrations', '40000'));
         foreach ($manifest['excluded_columns'] as $table => $columns) {
@@ -157,19 +160,22 @@ final class CaptureV3Test extends TestCase
         }
     }
 
-    public function test_excluded_changes_do_not_mark_but_authorized_timestamp_does(): void
+    public function test_excluded_changes_do_not_mark_but_authorized_email_and_timestamp_do(): void
     {
         $this->db->beginTransaction();
         try {
             $this->seedGraph();
             $user = $this->item('users');
             $notice = $this->item('notifications', self::TEXT_ID);
-            $this->db->exec("UPDATE users SET password='changed', email='different@example.test', remember_token=NULL, email_verified_at=UTC_TIMESTAMP(), updated_at=updated_at WHERE id=101");
+            $this->db->exec("UPDATE users SET password='changed', remember_token=NULL, email_verified_at=UTC_TIMESTAMP(), updated_at=updated_at WHERE id=101");
             $this->db->exec("UPDATE notifications SET data='private-changed', updated_at=updated_at WHERE id='Avisó-😀'");
             $this->assertSame($user, $this->item('users'));
             $this->assertSame($notice, $this->item('notifications', self::TEXT_ID));
+            $this->db->exec("UPDATE users SET email='different@example.test', updated_at=updated_at WHERE id=101");
+            $afterEmail = $this->item('users');
+            $this->assertNotSame($user, $afterEmail);
             $this->db->exec("UPDATE users SET password='changed-again', updated_at='2026-01-02 12:00:00' WHERE id=101");
-            $this->assertNotSame($user, $this->item('users'));
+            $this->assertNotSame($afterEmail, $this->item('users'));
         } finally {
             $this->db->rollBack();
         }
@@ -331,7 +337,63 @@ final class CaptureV3Test extends TestCase
         $this->assertSame($before, $this->legacySnapshot());
     }
 
-    public function test_source_and_mysql_replica_round_trip_the_194_column_manifest(): void
+    public function test_in_place_users_email_upgrade_preserves_epoch_and_pending_revisions(): void
+    {
+        $epochBefore = $this->epoch();
+        $this->db->exec("INSERT INTO crm_sync_dirty_v3 (tabla, tipo_clave, fila_id, revision, fecha_utc)
+            VALUES ('users', 'uint', '9901', '00000000-0000-0000-0000-000000009901', UTC_TIMESTAMP(6))
+            ON DUPLICATE KEY UPDATE revision=VALUES(revision), fecha_utc=VALUES(fecha_utc)");
+        $pendingBefore = $this->db->query('SELECT * FROM crm_sync_dirty_v3 ORDER BY tabla,tipo_clave,fila_id')->fetchAll(PDO::FETCH_ASSOC);
+
+        $this->db->exec('DROP TRIGGER crm_cdc_v3_users_au');
+        $this->db->exec('CREATE TRIGGER `crm_cdc_v3_users_au` AFTER UPDATE ON `users` FOR EACH ROW '.$this->schema->previousUsersUpdateTriggerBody());
+        $this->db->prepare('UPDATE crm_sync_state_v3 SET manifest_sha256=? WHERE id=1')
+            ->execute([CaptureV3Schema::PREVIOUS_USERS_EMAIL_HASH]);
+
+        $preUpgrade = $this->admin->diagnose();
+        $this->assertFalse($preUpgrade['ready']);
+        $this->assertSame([], $preUpgrade['missing']);
+        $this->assertSame([], $preUpgrade['schema_errors']);
+        $this->assertEqualsCanonicalizing(['crm_cdc_v3_users_au', 'manifest_sha256'], $preUpgrade['drift']);
+
+        $upgraded = $this->admin->install();
+        $this->assertTrue($upgraded['ready']);
+        $this->assertSame($epochBefore, $upgraded['epoch']);
+        $this->assertSame('65002982193c44f0fc71c4547354400ff9054e399ab416d80d76c32b6448223c', $upgraded['manifest_sha256']);
+        $this->assertCount(48, $upgraded['triggers']);
+        $this->assertSame($pendingBefore, $this->db->query('SELECT * FROM crm_sync_dirty_v3 ORDER BY tabla,tipo_clave,fila_id')->fetchAll(PDO::FETCH_ASSOC));
+
+        $idempotent = $this->admin->install();
+        $this->assertTrue($idempotent['ready']);
+        $this->assertSame($epochBefore, $idempotent['epoch']);
+
+        $this->db->beginTransaction();
+        try {
+            $this->seedGraph();
+            $beforeEmail = $this->item('users');
+            $this->db->exec("UPDATE users SET email='upgraded@example.test', updated_at=updated_at WHERE id=101");
+            $this->assertNotSame($beforeEmail, $this->item('users'));
+        } finally {
+            $this->db->rollBack();
+        }
+
+        $this->db->prepare('UPDATE crm_sync_state_v3 SET manifest_sha256=? WHERE id=1')
+            ->execute([str_repeat('a', 64)]);
+        try {
+            try {
+                $this->admin->install();
+                $this->fail('Instalación aceptó hash desconocido en manifest_sha256.');
+            } catch (RuntimeException $exception) {
+                $this->assertStringContainsString('Deriva', $exception->getMessage());
+            }
+        } finally {
+            $this->db->prepare('UPDATE crm_sync_state_v3 SET manifest_sha256=? WHERE id=1')
+                ->execute([$this->schema->hash]);
+            $this->db->exec("DELETE FROM crm_sync_dirty_v3 WHERE tabla='users' AND fila_id='9901'");
+        }
+    }
+
+    public function test_source_and_mysql_replica_round_trip_the_195_column_manifest(): void
     {
         if (! getenv('CRM_CDC16_REPLICA_HOST')) {
             $this->markTestSkipped('Configurar réplica MySQL sintética.');
@@ -452,9 +514,9 @@ final class CaptureV3Test extends TestCase
             $this->db->exec("GRANT SELECT ON `{$database}`.crm_sync_dirty_v3 TO '{$name}'@'%'");
             $this->db->exec("GRANT EXECUTE ON PROCEDURE `{$database}`.crm_sync_ack_batch_v3 TO '{$name}'@'%'");
             $consumer = $this->connect(user: $name, password: $password);
-            $this->assertNotFalse($consumer->query('SELECT id,name,role FROM users'));
+            $this->assertNotFalse($consumer->query('SELECT id,name,email,role FROM users'));
             foreach ([
-                'SELECT email,password,remember_token,email_verified_at FROM users',
+                'SELECT password,remember_token,email_verified_at FROM users',
                 'SELECT data FROM notifications',
                 'DELETE FROM crm_sync_dirty_v3',
                 'SELECT revision FROM crm_sync_dirty',
