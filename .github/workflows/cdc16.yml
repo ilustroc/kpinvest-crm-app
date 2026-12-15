@@ -1,0 +1,61 @@
+name: CDC-16 transport
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/crm-sync-cdc-v3]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  transport:
+    runs-on: ubuntu-24.04
+    services:
+      source:
+        image: mariadb:11.8.9
+        env:
+          MARIADB_ROOT_PASSWORD: fixture_only
+          MARIADB_DATABASE: kp_crm_cdc16_testing
+        ports: [3306:3306]
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+      replica:
+        image: mysql:8.0.46
+        env:
+          MYSQL_ROOT_PASSWORD: fixture_only
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: kp_crm_cdc16_replica_testing
+        ports: [3307:3306]
+        options: >-
+          --health-cmd="mysql --protocol=TCP -uroot -pfixture_only -e 'SELECT 1'"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, mbstring, xml, gd, zip, bcmath, intl
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Load schema-only fixtures
+        run: |
+          docker exec -i -e MYSQL_PWD=fixture_only '${{ job.services.source.id }}' \
+            mariadb -uroot kp_crm_cdc16_testing < tests/Fixtures/Cdc16/source.sql
+          docker exec -i -e MYSQL_PWD=fixture_only '${{ job.services.replica.id }}' \
+            mysql -uroot kp_crm_cdc16_replica_testing < tests/Fixtures/Cdc16/replica.sql
+      - name: Capture, ACK v3, replica round trip and v1/v2 regression
+        env:
+          CRM_CDC16_SOURCE_HOST: 127.0.0.1
+          CRM_CDC16_SOURCE_PASSWORD: fixture_only
+          CRM_CDC16_REPLICA_HOST: 127.0.0.1
+          CRM_CDC16_REPLICA_PORT: 3307
+          CRM_CDC16_REPLICA_PASSWORD: fixture_only
+          CRM_ACK_V2_TEST_HOST: 127.0.0.1
+          CRM_ACK_V2_TEST_PASSWORD: fixture_only
+        run: |
+          php artisan test tests/Feature/CaptureV3Test.php tests/Feature/BatchAckV2Test.php --stop-on-failure
+          git diff --check
