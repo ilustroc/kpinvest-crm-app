@@ -397,4 +397,203 @@ class GestorNormalizationRecaudoTest extends TestCase
         $this->assertSame(0, $exitSecond);
         $this->assertStringContainsString('idempotente', $outSecond);
     }
+
+    public function test_asesor_with_empty_or_unicode_whitespace_name_fails_closed(): void
+    {
+        $this->seedSyntheticLupeScenario('ENTIDAD FAILCLOSED SYN');
+
+        $invalidNames = ['', '   ', "\u{00A0}", "\u{FEFF}\t\u{00A0} "];
+        $dashService = app(DashboardStatsService::class);
+        $panelService = app(PanelDashboardService::class);
+
+        foreach ($invalidNames as $idx => $badName) {
+            $asesor = User::factory()->create([
+                'name' => $badName,
+                'role' => 'asesor',
+                'active' => 1,
+            ]);
+
+            $req = Request::create('/dashboard', 'GET', [
+                'mes' => '2026-12',
+                'entidad' => 'ENTIDAD FAILCLOSED SYN',
+            ]);
+
+            $dash = $dashService->build($req, $asesor);
+            $this->assertSame(0, $dash['k']['pagos_num'], "Fail-closed falló en DashboardStatsService (caso {$idx})");
+            $this->assertSame(0.0, round($dash['k']['pagos_monto'], 2));
+            $this->assertCount(0, $dash['cosechas']);
+            $this->assertCount(0, $dash['entidades']);
+
+            $panel = $panelService->build($asesor, '2026-12');
+            $this->assertSame(0.0, round((float) $panel['sumMes'], 2), "Fail-closed falló en PanelDashboardService (caso {$idx})");
+            $this->assertSame(0.0, round((float) $panel['kpiPagosHoy'], 2));
+        }
+    }
+
+    public function test_asesor_user_name_collisions_do_not_widen_visibility(): void
+    {
+        // Par 1: colisión por espacio doble ("ASESOR PRUEBA" vs "ASESOR  PRUEBA")
+        $userSingle = User::factory()->create(['name' => 'ASESOR PRUEBA', 'role' => 'asesor', 'active' => 1]);
+        $userDouble = User::factory()->create(['name' => 'ASESOR  PRUEBA', 'role' => 'asesor', 'active' => 1]);
+
+        // Par 2: colisión por acento bajo utf8mb4_unicode_ci ("JOSE PEREZ" vs "JOSÉ PEREZ")
+        $userPlain = User::factory()->create(['name' => 'JOSE PEREZ', 'role' => 'asesor', 'active' => 1]);
+        $userAccent = User::factory()->create(['name' => 'JOSÉ PEREZ', 'role' => 'asesor', 'active' => 1]);
+
+        DB::table('pagos')->insert([
+            [
+                'numdoc' => '80000001',
+                'operacion' => 'OP-COL-1',
+                'entidad' => 'ENTIDAD COLISION SYN',
+                'nombre_cliente' => 'CLI COL 1',
+                'monto_pagado' => 111.00,
+                'fecha' => '2026-12-05',
+                'gestor' => 'ASESOR PRUEBA',
+                'cosecha' => '2026-12',
+                'cuenta_recaudo' => 'CTA-COL',
+            ],
+            [
+                'numdoc' => '80000002',
+                'operacion' => 'OP-COL-2',
+                'entidad' => 'ENTIDAD COLISION SYN',
+                'nombre_cliente' => 'CLI COL 2',
+                'monto_pagado' => 222.00,
+                'fecha' => '2026-12-05',
+                'gestor' => 'ASESOR  PRUEBA',
+                'cosecha' => '2026-12',
+                'cuenta_recaudo' => 'CTA-COL',
+            ],
+            [
+                'numdoc' => '80000003',
+                'operacion' => 'OP-COL-3',
+                'entidad' => 'ENTIDAD COLISION SYN',
+                'nombre_cliente' => 'CLI COL 3',
+                'monto_pagado' => 333.00,
+                'fecha' => '2026-12-05',
+                'gestor' => 'JOSE PEREZ',
+                'cosecha' => '2026-12',
+                'cuenta_recaudo' => 'CTA-COL',
+            ],
+            [
+                'numdoc' => '80000004',
+                'operacion' => 'OP-COL-4',
+                'entidad' => 'ENTIDAD COLISION SYN',
+                'nombre_cliente' => 'CLI COL 4',
+                'monto_pagado' => 444.00,
+                'fecha' => '2026-12-05',
+                'gestor' => 'JOSÉ PEREZ',
+                'cosecha' => '2026-12',
+                'cuenta_recaudo' => 'CTA-COL',
+            ],
+        ]);
+
+        $dashService = app(DashboardStatsService::class);
+        $panelService = app(PanelDashboardService::class);
+        $req = Request::create('/dashboard', 'GET', ['mes' => '2026-12', 'entidad' => 'ENTIDAD COLISION SYN']);
+
+        // ASESOR PRUEBA ve solo 111.00; ASESOR  PRUEBA ve solo 222.00
+        $this->assertSame(111.0, round($dashService->build($req, $userSingle)['k']['pagos_monto'], 2));
+        $this->assertSame(222.0, round($dashService->build($req, $userDouble)['k']['pagos_monto'], 2));
+        $this->assertSame(111.0, round((float) $panelService->build($userSingle, '2026-12')['sumMes'], 2));
+        $this->assertSame(222.0, round((float) $panelService->build($userDouble, '2026-12')['sumMes'], 2));
+
+        // JOSE PEREZ ve solo 333.00; JOSÉ PEREZ ve solo 444.00
+        $this->assertSame(333.0, round($dashService->build($req, $userPlain)['k']['pagos_monto'], 2));
+        $this->assertSame(444.0, round($dashService->build($req, $userAccent)['k']['pagos_monto'], 2));
+        $this->assertSame(333.0, round((float) $panelService->build($userPlain, '2026-12')['sumMes'], 2));
+        $this->assertSame(444.0, round((float) $panelService->build($userAccent, '2026-12')['sumMes'], 2));
+    }
+
+    public function test_historical_variants_are_coherent_across_dashboard_report_export_and_legacy_urls(): void
+    {
+        $admin = User::factory()->create([
+            'name' => 'Admin Historico',
+            'role' => 'administrador',
+            'active' => 1,
+        ]);
+
+        $entidad = 'ENTIDAD HISTORICA SYN';
+        $variants = [
+            ['HIST ASESOR', 100.00],
+            ["HIST\u{00A0}ASESOR", 200.00],
+            ['HIST  ASESOR', 300.00],
+            ["HIST\tASESOR", 400.00],
+            ["\u{FEFF}HIST ASESOR", 500.00],
+            ['Hist Asesor', 600.00],
+        ];
+
+        $rows = [];
+        foreach ($variants as $i => [$rawGestor, $monto]) {
+            $rows[] = [
+                'numdoc' => '8100000'.$i,
+                'operacion' => 'OP-HIST-'.$i,
+                'entidad' => $entidad,
+                'nombre_cliente' => 'CLI HIST '.$i,
+                'monto_pagado' => $monto,
+                'fecha' => '2026-12-0'.($i + 1),
+                'gestor' => $rawGestor,
+                'cosecha' => '2026-12',
+                'cuenta_recaudo' => 'CTA-HIST',
+            ];
+        }
+
+        // Inserción directa vía Query Builder (datos históricos sin normalizar)
+        DB::table('pagos')->insert($rows);
+        Cache::flush();
+
+        // 1. Dashboard ranking y filtro administrativo (incluyendo URL antigua con U+00A0)
+        $dashService = app(DashboardStatsService::class);
+        $dashAll = $dashService->build(Request::create('/dashboard', 'GET', [
+            'mes' => '2026-12',
+            'entidad' => $entidad,
+        ]), $admin);
+        $this->assertCount(1, $dashAll['comparativoAsesores']);
+        $this->assertSame(2100.0, round($dashAll['comparativoAsesores'][0]['m0'], 2));
+
+        $dashFiltered = $dashService->build(Request::create('/dashboard', 'GET', [
+            'mes' => '2026-12',
+            'entidad' => $entidad,
+            'asesor' => "HIST\u{00A0}ASESOR",
+        ]), $admin);
+        $this->assertSame(6, $dashFiltered['k']['pagos_num']);
+        $this->assertSame(2100.0, round($dashFiltered['k']['pagos_monto'], 2));
+        $this->assertSame('HIST ASESOR', $dashFiltered['fAsesor']);
+
+        // 2. Reporte de pagos: faceta deduplicada + filtro captura las 6 variantes exactas (S/ 2,100.00)
+        $reportService = app(PaymentReportService::class);
+        $facets = $reportService->getFacets([
+            'from' => '2026-12-01',
+            'to' => '2026-12-31',
+            'entidad' => [$entidad],
+        ]);
+        $this->assertSame(['HIST ASESOR'], $facets['gestores']);
+
+        $query = $reportService->getFilteredQuery([
+            'from' => '2026-12-01',
+            'to' => '2026-12-31',
+            'entidad' => [$entidad],
+            'gestor' => ['HIST ASESOR'],
+        ]);
+        $this->assertSame(6, (clone $query)->count());
+        $this->assertSame(2100.0, round((float) (clone $query)->sum('monto_pagado'), 2));
+
+        // 3. Exportación Excel: 6 filas con gestor normalizado
+        $xlsxPath = (new PaymentExport($query))->export();
+        try {
+            $spreadsheet = IOFactory::load($xlsxPath);
+            $sheetRows = $spreadsheet->getActiveSheet()->toArray();
+            $this->assertCount(7, $sheetRows); // 1 encabezado + 6 registros
+            for ($r = 1; $r < count($sheetRows); $r++) {
+                $this->assertSame('HIST ASESOR', strtoupper($sheetRows[$r][5]));
+                $this->assertStringNotContainsString("\u{00A0}", $sheetRows[$r][5]);
+            }
+        } finally {
+            @unlink($xlsxPath);
+        }
+
+        // 4. URL antigua en ReportePagosController (?gestor[]=HIST%C2%A0ASESOR) mantiene gestorSel normalizado
+        $resp = $this->actingAs($admin)->get('/reportes/pagos?from=2026-12-01&to=2026-12-31&entidad[]='.urlencode($entidad).'&gestor[]='.urlencode("HIST\u{00A0}ASESOR"));
+        $resp->assertOk();
+        $resp->assertViewHas('gestorSel', ['HIST ASESOR']);
+    }
 }

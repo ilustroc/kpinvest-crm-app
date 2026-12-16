@@ -24,10 +24,12 @@ class PaymentReportService
 
         // Filtros de selección múltiple (Gestor, Cosecha, Entidad)
         foreach (['gestor', 'cosecha', 'entidad'] as $key) {
-            $selected = $key === 'gestor'
-                ? $this->normGestorSel($filters[$key] ?? [])
-                : $this->normSel($filters[$key] ?? []);
-            if (!empty($selected)) {
+            if ($key === 'gestor') {
+                $selected = GestorNormalizer::resolveHistoricalVariants((array) ($filters[$key] ?? []));
+            } else {
+                $selected = $this->normSel((array) ($filters[$key] ?? []));
+            }
+            if (! empty($selected)) {
                 $qb->whereIn($key, $selected);
             }
         }
@@ -89,19 +91,6 @@ class PaymentReportService
 
     private function normSel(array $arr): array
     {
-        return array_values(array_filter(array_map('trim', $arr), fn($v) => $v !== ''));
-    }
-
-    private function normGestorSel(array $arr): array
-    {
-        $normalized = [];
-        foreach ($arr as $item) {
-            $clean = GestorNormalizer::normalize($item === null ? null : (string) $item);
-            if ($clean !== null) {
-                $normalized[GestorNormalizer::key($clean)] = $clean;
-            }
-        }
-
-        return array_values($normalized);
+        return array_values(array_filter(array_map('trim', $arr), fn ($v) => $v !== ''));
     }
 }

@@ -59,8 +59,15 @@ Se centralizó una única regla en `App\Support\GestorNormalizer`:
 ## 4. Impacto en importaciones, filtros, permisos y rendimiento
 
 - **Importaciones:** Cualquier nuevo CSV/Excel importado mediante `PagosImport` o registro creado/actualizado vía `Pago` almacena `gestor` limpio con `0x20`, evitando la reincidencia del problema.
-- **Filtros y permisos:** Se mantiene exactamente el control de acceso por rol (`asesor` únicamente consulta sus propios pagos). La normalización no amplía visibilidad ni usa coincidencias aproximadas.
-- **Rendimiento:** No se aplican funciones SQL (`REPLACE`, `REGEXP_REPLACE`, etc.) sobre `pagos.gestor` en cláusulas `WHERE`, evitando *full table scans* adicionales y preservando el uso de índices existentes (`fecha`, `operacion`, `numdoc`, `lote_id`). La consolidación en PHP opera únicamente sobre el resultado ya agregado por mes (decenas de filas).
+- **Seguridad y permisos (fail-closed):**
+  - `GestorNormalizer::applyAsesorScope()` gobierna el aislamiento por asesor en `DashboardStatsService` y `PanelDashboardService`.
+  - Si un usuario con rol `asesor` tiene `name` nulo, vacío o compuesto únicamente por espacios/separadores Unicode, se aplica `WHERE 1 = 0` (**fail-closed**: 0 pagos devueltos, nunca datos globales).
+  - La normalización de presentación **nunca** se utiliza para ampliar la autorización de asesores. Si existen dos usuarios distintos cuyos nombres colisionan bajo `utf8mb4_unicode_ci` (incluidos acentos como `JOSE PEREZ` vs `JOSÉ PEREZ`) o bajo clave normalizada (`ASESOR PRUEBA` vs `ASESOR  PRUEBA`), la consulta restringe con comparación binaria estricta (`BINARY gestor = ?`).
+- **Coherencia de filtros históricos (solo administrativo):**
+  - `GestorNormalizer::resolveHistoricalVariants()` y `resolveHistoricalVariantsContaining()` resuelven las variantes históricas exactas existentes en `pagos.gestor` (espacio ASCII, `U+00A0`, espacios duplicados, tabulaciones, BOM `U+FEFF`, capitalización) desde un caché versionado por `PanelDashboardService::CACHE_VERSION_KEY`, permitiendo ejecutar `WHERE gestor IN (...)` sin envolver la columna en funciones SQL.
+  - `ReportePagosController::parseFilters()` normaliza `gestorSel` para mantener compatibilidad con URLs antiguas que contengan `U+00A0`.
+- **Rendimiento:** No se aplican funciones SQL sobre `pagos.gestor` en `WHERE` para filtros administrativos ni consultas normales de asesores, preservando índices existentes. La consolidación en PHP opera sobre decenas de filas agregadas por mes.
+- **Concurrencia en regularización:** `pagos:normalizar-gestores --apply` bloquea los registros candidatos con `SELECT ... FOR UPDATE`, revalida el valor binario exacto (`BINARY gestor = ?`), exige que las filas actualizadas igualen a los candidatos esperados y verifica la invariancia de totales dentro de `DB::transaction()`. Debe ejecutarse exclusivamente en una ventana controlada sin importaciones concurrentes de pagos.
 
 ---
 

@@ -192,10 +192,9 @@ class PanelDashboardService
             ->count();
 
         // 2. Pagos de hoy -> tabla: pagos (fecha, monto_pagado, gestor)
-        $asesorNombre = GestorNormalizer::normalize((string) ($user->name ?? '')) ?? '';
         $q = DB::table('pagos')->where('fecha', $hoy);
         if ($isAsesor) {
-            $q->where('gestor', $asesorNombre);
+            GestorNormalizer::applyAsesorScope($q, $user);
         }
         $kpiPagosHoy = (float) $q->sum('monto_pagado');
 
@@ -318,7 +317,7 @@ class PanelDashboardService
 
         $rows = DB::table('pagos')
             ->whereBetween('fecha', [$ini->toDateString(), $fin->toDateString()])
-            ->when($isAsesor, fn ($q) => $q->where('gestor', $asesorNombre))
+            ->when($isAsesor, fn ($q) => GestorNormalizer::applyAsesorScope($q, $user))
             ->selectRaw('fecha as f, SUM(monto_pagado) as s')
             ->groupBy('fecha')->orderBy('fecha')->get()->keyBy('f');
 

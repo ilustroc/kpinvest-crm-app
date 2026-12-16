@@ -2,6 +2,12 @@
 
 namespace App\Support;
 
+use App\Services\Panel\PanelDashboardService;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+
 class GestorNormalizer
 {
     /**
@@ -84,5 +90,175 @@ class GestorNormalizer
         }
 
         return strtoupper(bin2hex($value));
+    }
+
+    /**
+     * Aplica el aislamiento de pagos para un usuario con rol asesor bajo política fail-closed.
+     *
+     * - Si el nombre es nulo, vacío o solo espacios/Unicode: aplica `1 = 0` (0 resultados).
+     * - Nunca reescribe la identidad de autorización mediante normalización de presentación.
+     * - Si existe otro usuario en `users` que colisiona por collation SQL (`utf8mb4_unicode_ci`,
+     *   incluidos acentos) o por clave normalizada (`ASESOR PRUEBA` vs `ASESOR  PRUEBA`),
+     *   restringe con comparación binaria estricta (`BINARY gestor = ?`) para impedir fugas entre usuarios.
+     */
+    public static function applyAsesorScope(EloquentBuilder|QueryBuilder $query, mixed $user, string $column = 'gestor'): void
+    {
+        $rawName = trim((string) ($user->name ?? ''));
+        $normalized = self::normalize($rawName);
+
+        if ($rawName === '' || $normalized === null) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+
+        if (self::hasUserIdentityCollision($user, $rawName, $normalized)) {
+            $query->whereRaw("BINARY {$column} = ?", [$rawName]);
+
+            return;
+        }
+
+        $query->where($column, $rawName);
+    }
+
+    /**
+     * Detecta si existe otro usuario distinto en `users` cuya identidad colisiona con `$rawName`
+     * ya sea por collation SQL (`utf8mb4_unicode_ci`) o por clave normalizada.
+     */
+    public static function hasUserIdentityCollision(mixed $user, string $rawName, string $normalized): bool
+    {
+        $userId = $user->id ?? null;
+
+        // 1. Colisión directa en SQL (incluye equivalencias de collation utf8mb4_unicode_ci como acentos y U+00A0)
+        $sqlCollision = DB::table('users')
+            ->when($userId !== null, fn ($q) => $q->where('id', '<>', $userId))
+            ->where(function ($q) use ($rawName, $normalized) {
+                $q->where('name', $rawName);
+                if ($normalized !== $rawName) {
+                    $q->orWhere('name', $normalized);
+                }
+            })
+            ->exists();
+
+        if ($sqlCollision) {
+            return true;
+        }
+
+        // 2. Colisión por clave normalizada PHP (ej. "ASESOR PRUEBA" vs "ASESOR  PRUEBA")
+        $targetKey = self::key($normalized);
+        $otherNames = DB::table('users')
+            ->when($userId !== null, fn ($q) => $q->where('id', '<>', $userId))
+            ->whereNotNull('name')
+            ->pluck('name');
+
+        foreach ($otherNames as $otherName) {
+            if (self::key((string) $otherName) === $targetKey) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Resuelve todas las variantes históricas exactas en `pagos.gestor` que corresponden
+     * a los gestores seleccionados (uso exclusivo para filtros administrativos, nunca para autorización).
+     *
+     * Evita aplicar funciones SQL sobre `pagos.gestor` en `WHERE`, devolviendo una lista exacta
+     * compatible con `WHERE gestor IN (...)`.
+     *
+     * @param  array<int, string>  $selectedGestores
+     * @return array<int, string>
+     */
+    public static function resolveHistoricalVariants(array $selectedGestores): array
+    {
+        $targetKeys = [];
+        $fallbackValues = [];
+
+        foreach ($selectedGestores as $item) {
+            $clean = self::normalize($item === null ? null : (string) $item);
+            if ($clean !== null) {
+                $targetKeys[self::key($clean)] = true;
+                $fallbackValues[$clean] = $clean;
+            }
+        }
+
+        if (empty($targetKeys)) {
+            return [];
+        }
+
+        $variantsByKey = self::cachedDistinctGestorVariants();
+        $resolved = [];
+
+        foreach (array_keys($targetKeys) as $key) {
+            foreach ($variantsByKey[$key] ?? [] as $rawVariant) {
+                $resolved[$rawVariant] = $rawVariant;
+            }
+        }
+
+        if (empty($resolved)) {
+            return array_values($fallbackValues);
+        }
+
+        return array_values($resolved);
+    }
+
+    /**
+     * Resuelve variantes históricas exactas en `pagos.gestor` cuyo nombre normalizado
+     * contiene `$needle` (uso exclusivo para filtro administrativo de búsqueda en dashboard).
+     *
+     * @return array<int, string>
+     */
+    public static function resolveHistoricalVariantsContaining(string $needle): array
+    {
+        $needleKey = self::key($needle);
+        if ($needleKey === '') {
+            return [];
+        }
+
+        $variantsByKey = self::cachedDistinctGestorVariants();
+        $resolved = [];
+
+        foreach ($variantsByKey as $canonicalKey => $rawVariants) {
+            if (str_contains($canonicalKey, $needleKey)) {
+                foreach ($rawVariants as $rawVariant) {
+                    $resolved[$rawVariant] = $rawVariant;
+                }
+            }
+        }
+
+        return array_values($resolved);
+    }
+
+    /**
+     * Mapa cacheado por versión de dashboard: canonicalKey => list of exact raw `pagos.gestor` values.
+     *
+     * @return array<string, array<int, string>>
+     */
+    private static function cachedDistinctGestorVariants(): array
+    {
+        $version = (int) Cache::get(PanelDashboardService::CACHE_VERSION_KEY, 1);
+        $cacheKey = "pagos_gestor_variants_v{$version}";
+
+        return Cache::remember($cacheKey, 120, function () {
+            $rawValues = DB::table('pagos')
+                ->whereNotNull('gestor')
+                ->where('gestor', '<>', '')
+                ->select('gestor')
+                ->distinct()
+                ->pluck('gestor');
+
+            $grouped = [];
+            foreach ($rawValues as $raw) {
+                $rawStr = (string) $raw;
+                $key = self::key($rawStr);
+                if ($key === '') {
+                    continue;
+                }
+                $grouped[$key][$rawStr] = $rawStr;
+            }
+
+            return array_map('array_values', $grouped);
+        });
     }
 }

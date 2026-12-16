@@ -1,15 +1,21 @@
 -- ============================================================================
 -- KP INVEST CRM — Regularización puntual de pagos.gestor (U+00A0 -> U+0020)
 -- Incidente confirmado en producción: LUPE BASURTO (diciembre 2026)
--- IDs confirmados: 43810, 43801, 43772
+-- Registros confirmados esperados:
+--   ID 43810 | fecha 2026-12-04 | monto 1300.00 | lote 455
+--   ID 43801 | fecha 2026-12-03 | monto 1000.00 | lote 453
+--   ID 43772 | fecha 2026-12-01 | monto 1000.00 | lote 451
 --
 -- ADVERTENCIAS OPERATIVAS:
 -- 1. NO ejecutar todo el archivo de forma desatendida.
--- 2. Tomar respaldo lógico previo de la tabla `pagos` antes de iniciar.
--- 3. Las Etapas B y C DEBEN ejecutarse en la MISMA sesión SQL.
--- 4. No existe ningún COMMIT automático activo en este archivo; la
+-- 2. Ejecutar durante una ventana controlada SIN importaciones concurrentes de pagos.
+-- 3. Tomar respaldo lógico previo de la tabla `pagos` antes de iniciar.
+-- 4. Las Etapas B y C DEBEN ejecutarse en la MISMA sesión SQL.
+-- 5. No existe ningún COMMIT automático activo en este archivo; la
 --    confirmación es estrictamente manual en la Etapa C.
--- 5. No modifica montos, fechas, operaciones, clientes, DNI, lotes ni IDs.
+-- 6. Rollback preferente: Etapa E (reversión puntual de los 3 IDs), NO
+--    restauración completa de `pagos` (para no perder pagos legítimos posteriores).
+-- 7. No modifica montos, fechas, operaciones, clientes, DNI, lotes ni IDs.
 -- ============================================================================
 
 -- ============================================================================

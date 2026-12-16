@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Services\Panel\PanelDashboardService;
 use App\Support\GestorNormalizer;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class NormalizarGestoresPagos extends Command
@@ -21,7 +22,7 @@ class NormalizarGestoresPagos extends Command
         $chunkSize = max(50, (int) $this->option('chunk'));
 
         $this->info($apply
-            ? 'Modo APLICACIÓN (--apply): se actualizará exclusivamente la columna pagos.gestor.'
+            ? 'Modo APLICACIÓN (--apply): se actualizará exclusivamente pagos.gestor (ejecutar solo en ventana controlada sin importaciones concurrentes).'
             : 'Modo SIMULACIÓN (dry-run): no se realizarán escrituras en base de datos.');
 
         $beforeTotals = DB::table('pagos')
@@ -68,6 +69,8 @@ class NormalizarGestoresPagos extends Command
 
                     $pendingUpdates[] = [
                         'id' => (int) $row->id,
+                        'raw' => (string) $raw,
+                        'hex_raw' => $hexRaw,
                         'gestor' => $normalized,
                     ];
                 }
@@ -122,17 +125,55 @@ class NormalizarGestoresPagos extends Command
         }
 
         $updated = 0;
+        $expectedCount = count($pendingUpdates);
         $afterCount = $beforeCount;
         $afterMonto = $beforeMonto;
 
         try {
-            DB::transaction(function () use ($pendingUpdates, $chunkSize, $beforeCount, $beforeMonto, &$updated, &$afterCount, &$afterMonto) {
+            DB::transaction(function () use ($pendingUpdates, $chunkSize, $expectedCount, $beforeCount, $beforeMonto, &$updated, &$afterCount, &$afterMonto) {
                 foreach (array_chunk($pendingUpdates, $chunkSize) as $batch) {
-                    foreach ($batch as $item) {
-                        $updated += DB::table('pagos')
-                            ->where('id', $item['id'])
-                            ->update(['gestor' => $item['gestor']]);
+                    $ids = array_column($batch, 'id');
+                    $locked = DB::table('pagos')
+                        ->select(['id', 'gestor'])
+                        ->whereIn('id', $ids)
+                        ->orderBy('id')
+                        ->lockForUpdate()
+                        ->get()
+                        ->keyBy('id');
+
+                    if ($locked->count() !== count($batch)) {
+                        throw new \RuntimeException('Concurrencia detectada: uno o más registros candidatos desaparecieron antes de bloquear.');
                     }
+
+                    foreach ($batch as $item) {
+                        $current = $locked->get($item['id']);
+                        $currentRaw = $current?->gestor;
+
+                        if ($currentRaw !== $item['raw'] || GestorNormalizer::toHex($currentRaw) !== $item['hex_raw']) {
+                            throw new \RuntimeException(
+                                "Concurrencia detectada en pago ID {$item['id']}: el valor original de gestor cambió antes de aplicar."
+                            );
+                        }
+
+                        $affected = DB::table('pagos')
+                            ->where('id', $item['id'])
+                            ->whereRaw('BINARY gestor = ?', [$item['raw']])
+                            ->update(['gestor' => $item['gestor']]);
+
+                        if ($affected !== 1) {
+                            throw new \RuntimeException(
+                                "Validación binaria estricta falló al actualizar pago ID {$item['id']} (filas afectadas: {$affected})."
+                            );
+                        }
+
+                        $updated += $affected;
+                    }
+                }
+
+                if ($updated !== $expectedCount) {
+                    throw new \RuntimeException(
+                        "Cantidad de filas actualizadas ({$updated}) difiere de los candidatos esperados ({$expectedCount})."
+                    );
                 }
 
                 $afterTotals = DB::table('pagos')
@@ -152,11 +193,14 @@ class NormalizarGestoresPagos extends Command
             return self::FAILURE;
         }
 
-        $this->line("Registros actualizados: {$updated}");
+        $this->line("Registros actualizados: {$updated} / {$expectedCount}");
         $this->line("Totales DESPUÉS -> Pagos: {$afterCount} | Recaudo: S/ {$afterMonto}");
 
+        $cacheVersionBefore = (int) Cache::get(PanelDashboardService::CACHE_VERSION_KEY, 1);
         PanelDashboardService::invalidate();
-        $this->info('Regularización completada, totales invariantes y caché del panel invalidado.');
+        $cacheVersionAfter = (int) Cache::get(PanelDashboardService::CACHE_VERSION_KEY, 1);
+
+        $this->info("Regularización completada, totales invariantes y caché invalidado (v{$cacheVersionBefore} -> v{$cacheVersionAfter}).");
 
         return self::SUCCESS;
     }

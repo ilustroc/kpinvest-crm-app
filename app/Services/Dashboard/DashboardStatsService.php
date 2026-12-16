@@ -14,7 +14,6 @@ class DashboardStatsService
     public function build(Request $request, $user): array
     {
         $isAsesor = strtolower((string) ($user->role ?? '')) === 'asesor';
-        $asesorNombre = GestorNormalizer::normalize((string) ($user->name ?? '')) ?? '';
 
         $mes = (string) $request->query('mes', now('America/Lima')->format('Y-m'));
         $diaHabil = max(0, (int) $request->query('dia_habil', 0));
@@ -29,7 +28,7 @@ class DashboardStatsService
 
         $basePagos = $this->pagosBaseQuery(
             isAsesor: $isAsesor,
-            asesorNombre: $asesorNombre,
+            user: $user,
             fAsesor: $fAsesor,
             fCosecha: $fCosecha,
             fEntidad: $fEntidad
@@ -67,7 +66,7 @@ class DashboardStatsService
             inicioMes: $inicioMes,
             finMes: $finMes,
             isAsesor: $isAsesor,
-            asesorNombre: $asesorNombre
+            user: $user
         );
 
         return [
@@ -110,17 +109,22 @@ class DashboardStatsService
 
     private function pagosBaseQuery(
         bool $isAsesor,
-        string $asesorNombre,
+        mixed $user,
         string $fAsesor,
         string $fCosecha,
         string $fEntidad
     ): Builder {
         $query = Pago::query();
 
-        if ($isAsesor && $asesorNombre !== '') {
-            $query->where('gestor', $asesorNombre);
-        } elseif (!$isAsesor && $fAsesor !== '') {
-            $query->where('gestor', 'like', "%{$fAsesor}%");
+        if ($isAsesor) {
+            GestorNormalizer::applyAsesorScope($query, $user);
+        } elseif ($fAsesor !== '') {
+            $variants = GestorNormalizer::resolveHistoricalVariantsContaining($fAsesor);
+            if (! empty($variants)) {
+                $query->whereIn('gestor', $variants);
+            } else {
+                $query->where('gestor', 'like', "%{$fAsesor}%");
+            }
         }
 
         if ($fCosecha !== '') {
@@ -356,15 +360,15 @@ class DashboardStatsService
         Carbon $inicioMes,
         Carbon $finMes,
         bool $isAsesor,
-        string $asesorNombre
+        mixed $user
     ): array {
         $optsMes = Pago::query()->whereBetween('fecha', [
             $inicioMes->toDateString(),
             $finMes->toDateString(),
         ]);
 
-        if ($isAsesor && $asesorNombre !== '') {
-            $optsMes->where('gestor', $asesorNombre);
+        if ($isAsesor) {
+            GestorNormalizer::applyAsesorScope($optsMes, $user);
         }
 
         $cosechas = (clone $optsMes)
