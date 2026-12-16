@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Pago;
+use App\Support\GestorNormalizer;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -23,8 +24,12 @@ class PaymentReportService
 
         // Filtros de selección múltiple (Gestor, Cosecha, Entidad)
         foreach (['gestor', 'cosecha', 'entidad'] as $key) {
-            $selected = $this->normSel($filters[$key] ?? []);
-            if (!empty($selected)) {
+            if ($key === 'gestor') {
+                $selected = GestorNormalizer::resolveHistoricalVariants((array) ($filters[$key] ?? []));
+            } else {
+                $selected = $this->normSel((array) ($filters[$key] ?? []));
+            }
+            if (! empty($selected)) {
                 $qb->whereIn($key, $selected);
             }
         }
@@ -63,19 +68,29 @@ class PaymentReportService
         $tempFilters = $filters;
         unset($tempFilters[$field]);
 
-        return $this->getFilteredQuery($tempFilters)
+        $values = $this->getFilteredQuery($tempFilters)
             ->whereNotNull($field)
             ->where($field, '<>', '')
             ->select($field)
             ->distinct()
             ->orderBy($field)
-            ->pluck($field)
-            ->values()
-            ->all();
+            ->pluck($field);
+
+        if ($field === 'gestor') {
+            return $values
+                ->map(fn ($value) => GestorNormalizer::normalize((string) $value))
+                ->filter()
+                ->unique(fn (string $value) => GestorNormalizer::key($value))
+                ->sort(SORT_NATURAL | SORT_FLAG_CASE)
+                ->values()
+                ->all();
+        }
+
+        return $values->values()->all();
     }
 
     private function normSel(array $arr): array
     {
-        return array_values(array_filter(array_map('trim', $arr), fn($v) => $v !== ''));
+        return array_values(array_filter(array_map('trim', $arr), fn ($v) => $v !== ''));
     }
 }

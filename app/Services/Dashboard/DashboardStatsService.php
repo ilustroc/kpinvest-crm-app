@@ -4,6 +4,7 @@ namespace App\Services\Dashboard;
 
 use App\Models\Pago;
 use App\Models\PromesaPago;
+use App\Support\GestorNormalizer;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -13,7 +14,6 @@ class DashboardStatsService
     public function build(Request $request, $user): array
     {
         $isAsesor = strtolower((string) ($user->role ?? '')) === 'asesor';
-        $asesorNombre = trim((string) ($user->name ?? ''));
 
         $mes = (string) $request->query('mes', now('America/Lima')->format('Y-m'));
         $diaHabil = max(0, (int) $request->query('dia_habil', 0));
@@ -21,14 +21,14 @@ class DashboardStatsService
         $fEntidad = trim((string) $request->query('entidad', ''));
         $fAsesor = $isAsesor
             ? ''
-            : trim((string) ($request->query('asesor', '') ?: $request->query('gestor', '')));
+            : (GestorNormalizer::normalize((string) ($request->query('asesor', '') ?: $request->query('gestor', ''))) ?? '');
 
         [$inicioMes, $finMes, $mes] = $this->resolverMes($mes);
         $corteMes = $this->fechaCortePorRetroceso($inicioMes, $diaHabil);
 
         $basePagos = $this->pagosBaseQuery(
             isAsesor: $isAsesor,
-            asesorNombre: $asesorNombre,
+            user: $user,
             fAsesor: $fAsesor,
             fCosecha: $fCosecha,
             fEntidad: $fEntidad
@@ -66,7 +66,7 @@ class DashboardStatsService
             inicioMes: $inicioMes,
             finMes: $finMes,
             isAsesor: $isAsesor,
-            asesorNombre: $asesorNombre
+            user: $user
         );
 
         return [
@@ -109,17 +109,22 @@ class DashboardStatsService
 
     private function pagosBaseQuery(
         bool $isAsesor,
-        string $asesorNombre,
+        mixed $user,
         string $fAsesor,
         string $fCosecha,
         string $fEntidad
     ): Builder {
         $query = Pago::query();
 
-        if ($isAsesor && $asesorNombre !== '') {
-            $query->where('gestor', $asesorNombre);
-        } elseif (!$isAsesor && $fAsesor !== '') {
-            $query->where('gestor', 'like', "%{$fAsesor}%");
+        if ($isAsesor) {
+            GestorNormalizer::applyAsesorScope($query, $user);
+        } elseif ($fAsesor !== '') {
+            $variants = GestorNormalizer::resolveHistoricalVariantsContaining($fAsesor);
+            if (! empty($variants)) {
+                $query->whereIn('gestor', $variants);
+            } else {
+                $query->where('gestor', 'like', "%{$fAsesor}%");
+            }
         }
 
         if ($fCosecha !== '') {
@@ -245,19 +250,36 @@ class DashboardStatsService
         array $periodos,
         int $limite = 10
     ): array {
+        $isGestor = $campo === 'gestor';
         $bolsas = [];
 
         foreach ($periodos as $key => $periodo) {
-            $bolsas[$key] = (clone $baseQuery)
+            $rows = (clone $baseQuery)
                 ->selectRaw("COALESCE(NULLIF(TRIM({$campo}), ''), '—') as nombre, SUM(monto_pagado) as total")
                 ->whereBetween('fecha', [
                     $periodo['inicio']->toDateString(),
                     $periodo['corte']->toDateString(),
                 ])
                 ->groupBy('nombre')
-                ->pluck('total', 'nombre')
-                ->map(fn ($v) => (float) $v)
-                ->toArray();
+                ->get();
+
+            if ($isGestor) {
+                $bolsas[$key] = $rows
+                    ->map(fn ($row) => [
+                        'nombre' => (string) $row->nombre,
+                        'total'  => (float) $row->total,
+                    ])
+                    ->all();
+            } else {
+                $bolsas[$key] = $rows
+                    ->pluck('total', 'nombre')
+                    ->map(fn ($v) => (float) $v)
+                    ->toArray();
+            }
+        }
+
+        if ($isGestor) {
+            return self::consolidateMonthlyGestorTotals($bolsas, $limite);
         }
 
         $nombres = collect($bolsas)
@@ -285,19 +307,68 @@ class DashboardStatsService
             ->all();
     }
 
+    /**
+     * Consolida resultados mensuales de gestores usando una clave canónica normalizada.
+     * Acumula los importes de variantes equivalentes (nunca sobrescribe) y preserva
+     * el nombre normalizado para visualización.
+     *
+     * @param  array<string, array<int, array{nombre: string, total: float}>>  $rawBolsas
+     * @return array<int, array{nombre: string, m2: float, m1: float, m0: float, total: float}>
+     */
+    public static function consolidateMonthlyGestorTotals(array $rawBolsas, int $limite = 10): array
+    {
+        $consolidated = [];
+
+        foreach (['m2', 'm1', 'm0'] as $periodKey) {
+            foreach ($rawBolsas[$periodKey] ?? [] as $row) {
+                $rawNombre = (string) ($row['nombre'] ?? '');
+                $monto = (float) ($row['total'] ?? 0);
+
+                $display = $rawNombre === '—'
+                    ? '—'
+                    : GestorNormalizer::normalizeForDisplay($rawNombre);
+                $canonicalKey = $display === '—'
+                    ? '—'
+                    : GestorNormalizer::key($display);
+
+                if (!isset($consolidated[$canonicalKey])) {
+                    $consolidated[$canonicalKey] = [
+                        'nombre' => $display,
+                        'm2'     => 0.0,
+                        'm1'     => 0.0,
+                        'm0'     => 0.0,
+                    ];
+                }
+
+                $consolidated[$canonicalKey][$periodKey] += $monto;
+            }
+        }
+
+        return collect($consolidated)
+            ->map(function (array $item) {
+                $item['total'] = $item['m2'] + $item['m1'] + $item['m0'];
+
+                return $item;
+            })
+            ->sortByDesc('total')
+            ->take($limite)
+            ->values()
+            ->all();
+    }
+
     private function buildSelects(
         Carbon $inicioMes,
         Carbon $finMes,
         bool $isAsesor,
-        string $asesorNombre
+        mixed $user
     ): array {
         $optsMes = Pago::query()->whereBetween('fecha', [
             $inicioMes->toDateString(),
             $finMes->toDateString(),
         ]);
 
-        if ($isAsesor && $asesorNombre !== '') {
-            $optsMes->where('gestor', $asesorNombre);
+        if ($isAsesor) {
+            GestorNormalizer::applyAsesorScope($optsMes, $user);
         }
 
         $cosechas = (clone $optsMes)
@@ -321,7 +392,12 @@ class DashboardStatsService
                 ->select('gestor')
                 ->distinct()
                 ->orderBy('gestor')
-                ->pluck('gestor');
+                ->pluck('gestor')
+                ->map(fn ($value) => GestorNormalizer::normalize((string) $value))
+                ->filter()
+                ->unique(fn (string $value) => GestorNormalizer::key($value))
+                ->sort(SORT_NATURAL | SORT_FLAG_CASE)
+                ->values();
 
         return [
             'cosechas'  => $cosechas,

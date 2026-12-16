@@ -2,9 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use App\Services\PaymentReportService;
 use App\Exports\PaymentExport;
+use App\Services\PaymentReportService;
+use App\Support\GestorNormalizer;
+use Illuminate\Http\Request;
 
 class ReportePagosController extends Controller
 {
@@ -59,11 +60,21 @@ class ReportePagosController extends Controller
 
     private function parseFilters(Request $r): array
     {
+        $rawGestores = (array) $r->query('gestor', []);
+        $normalizedGestores = [];
+        foreach ($rawGestores as $item) {
+            $clean = GestorNormalizer::normalize($item === null ? null : (string) $item);
+            if ($clean !== null) {
+                $normalizedGestores[GestorNormalizer::key($clean)] = $clean;
+            }
+        }
+        $gestorList = array_values($normalizedGestores);
+
         return [
             'from'       => $r->query('from', now()->startOfMonth()->toDateString()),
             'to'         => $r->query('to', now()->endOfMonth()->toDateString()),
-            'gestor'     => (array) $r->query('gestor', []),
-            'gestorSel'  => (array) $r->query('gestor', []),
+            'gestor'     => $gestorList,
+            'gestorSel'  => $gestorList,
             'cosecha'    => (array) $r->query('cosecha', []),
             'cosechaSel' => (array) $r->query('cosecha', []),
             'entidad'    => (array) $r->query('entidad', []),
