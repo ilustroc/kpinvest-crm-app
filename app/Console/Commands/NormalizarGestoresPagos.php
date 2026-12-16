@@ -99,6 +99,12 @@ class NormalizarGestoresPagos extends Command
             foreach ($collisions as $key => $members) {
                 $this->warn("  - [{$key}]: ".implode(' | ', $members));
             }
+
+            if ($apply) {
+                $this->error('Operación abortada: existen colisiones de usuarios que impiden aplicar actualizaciones ambiguas.');
+
+                return self::FAILURE;
+            }
         } else {
             $this->info('Colisiones de usuarios: 0 detectadas.');
         }
@@ -116,32 +122,38 @@ class NormalizarGestoresPagos extends Command
         }
 
         $updated = 0;
+        $afterCount = $beforeCount;
+        $afterMonto = $beforeMonto;
 
-        DB::transaction(function () use ($pendingUpdates, $chunkSize, &$updated) {
-            foreach (array_chunk($pendingUpdates, $chunkSize) as $batch) {
-                foreach ($batch as $item) {
-                    $updated += DB::table('pagos')
-                        ->where('id', $item['id'])
-                        ->update(['gestor' => $item['gestor']]);
+        try {
+            DB::transaction(function () use ($pendingUpdates, $chunkSize, $beforeCount, $beforeMonto, &$updated, &$afterCount, &$afterMonto) {
+                foreach (array_chunk($pendingUpdates, $chunkSize) as $batch) {
+                    foreach ($batch as $item) {
+                        $updated += DB::table('pagos')
+                            ->where('id', $item['id'])
+                            ->update(['gestor' => $item['gestor']]);
+                    }
                 }
-            }
-        });
 
-        $afterTotals = DB::table('pagos')
-            ->selectRaw('COUNT(*) as total_rows, COALESCE(ROUND(SUM(monto_pagado), 2), 0) as total_monto')
-            ->first();
+                $afterTotals = DB::table('pagos')
+                    ->selectRaw('COUNT(*) as total_rows, COALESCE(ROUND(SUM(monto_pagado), 2), 0) as total_monto')
+                    ->first();
 
-        $afterCount = (int) ($afterTotals->total_rows ?? 0);
-        $afterMonto = number_format((float) ($afterTotals->total_monto ?? 0), 2, '.', '');
+                $afterCount = (int) ($afterTotals->total_rows ?? 0);
+                $afterMonto = number_format((float) ($afterTotals->total_monto ?? 0), 2, '.', '');
 
-        $this->line("Registros actualizados: {$updated}");
-        $this->line("Totales DESPUÉS -> Pagos: {$afterCount} | Recaudo: S/ {$afterMonto}");
-
-        if ($beforeCount !== $afterCount || $beforeMonto !== $afterMonto) {
-            $this->error('ALERTA: Los totales antes y después no coinciden.');
+                if ($beforeCount !== $afterCount || $beforeMonto !== $afterMonto) {
+                    throw new \RuntimeException('Invariancia de totales violada tras actualización; se ejecuta rollback.');
+                }
+            });
+        } catch (\Throwable $e) {
+            $this->error('Error durante la regularización (transacción revertida): '.$e->getMessage());
 
             return self::FAILURE;
         }
+
+        $this->line("Registros actualizados: {$updated}");
+        $this->line("Totales DESPUÉS -> Pagos: {$afterCount} | Recaudo: S/ {$afterMonto}");
 
         PanelDashboardService::invalidate();
         $this->info('Regularización completada, totales invariantes y caché del panel invalidado.');

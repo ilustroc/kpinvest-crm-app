@@ -7,7 +7,7 @@ class GestorNormalizer
     /**
      * Normaliza un nombre de gestor preservando acentos, caracteres válidos y mayúsculas/minúsculas.
      *
-     * - Elimina BOM inicial (U+FEFF) y espacios de ancho cero (U+200B..U+200D, U+2060).
+     * - Elimina BOM UTF-8 (U+FEFF) frecuente al importar CSV/Excel.
      * - Reemplaza U+00A0, cualquier separador Unicode (\p{Z}) y espacios/tabulaciones/saltos (\s)
      *   por un único espacio ASCII (0x20).
      * - Recorta espacios iniciales y finales.
@@ -19,8 +19,8 @@ class GestorNormalizer
             return null;
         }
 
-        // Remover BOM y caracteres invisibles de ancho cero frecuentes al copiar desde Excel/web
-        $clean = preg_replace('/[\x{FEFF}\x{200B}-\x{200D}\x{2060}]+/u', '', $value);
+        // Remover BOM UTF-8 (U+FEFF) frecuente al inicio de archivos/celdas CSV/Excel
+        $clean = preg_replace('/\x{FEFF}+/u', '', $value);
         if ($clean === null) {
             $clean = $value;
         }
@@ -45,8 +45,11 @@ class GestorNormalizer
     }
 
     /**
-     * Clave canónica estable para agrupación/deduplicación en PHP coherente con utf8mb4_unicode_ci.
-     * Conserva acentos y evita coincidencias aproximadas; solo unifica separadores y capitalización.
+     * Clave canónica estable para agrupación/deduplicación en PHP.
+     *
+     * Unifica únicamente separadores Unicode/espacios y capitalización (UTF-8 lowercase),
+     * conservando acentos para no realizar coincidencias aproximadas ni replicar
+     * reglas de equivalencia de acentos propias de utf8mb4_unicode_ci.
      */
     public static function key(?string $value): string
     {

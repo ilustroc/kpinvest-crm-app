@@ -28,13 +28,13 @@ Adicionalmente, `PagosImport` solo aplicaba `trim()`, que no elimina ni normaliz
 Se centralizó una única regla en `App\Support\GestorNormalizer`:
 
 - **`normalize(?string $value): ?string`**:
-  - Elimina BOM (`U+FEFF`) y caracteres invisibles de ancho cero (`U+200B..U+200D`, `U+2060`).
+  - Elimina BOM UTF-8 (`U+FEFF`) frecuente al importar archivos CSV/Excel.
   - Reemplaza `U+00A0`, cualquier separador Unicode (`\p{Z}`) y espacios/tabulaciones/saltos (`\s`) por un único espacio ASCII (`0x20`).
   - Recorta extremos y devuelve `null` si queda vacío.
   - **Conserva** acentos (`ñ`, `á`, `é`, `í`, `ó`, `ú`), guiones y mayúsculas/minúsculas originales (respetando la convención existente del CRM como `Escall Perú`, `JYC-KPI`, `CECILIA CASTAÑEDA`).
   - Es idempotente y no realiza coincidencias aproximadas.
 - **`normalizeForDisplay(?string $value, string $fallback = '—'): string`**: garantiza un texto limpio en tablas y rankings.
-- **`key(?string $value): string`**: genera la clave canónica en minúsculas UTF-8 coherente con `utf8mb4_unicode_ci` para consolidar resultados en PHP sin colisiones entre usuarios distintos (validado: `53/53` usuarios únicos).
+- **`key(?string $value): string`**: genera una clave canónica en PHP (espacios normalizados + minúsculas UTF-8) que conserva acentos y evita coincidencias aproximadas. No pretende replicar todas las reglas de `utf8mb4_unicode_ci` (por ejemplo, el plegado de acentos en SQL), sino estabilizar las claves mensuales en memoria sin colisiones entre usuarios distintos (validado: `53/53` usuarios únicos).
 
 ---
 
@@ -86,13 +86,10 @@ Con datos sintéticos replicando el caso confirmado (39 pagos, 3 de los 8 de dic
    ```bash
    php artisan pagos:normalizar-gestores
    ```
-3. Para regularización puntual de los 3 registros confirmados (`43810`, `43801`, `43772`), revisar y ejecutar dentro de transacción el script:
+3. Para la primera regularización en producción, priorizar la actualización puntual de los 3 registros confirmados (`43810`, `43801`, `43772`) ejecutando por etapas (A → B → C manual → D) el script versionado:
    `resources/sql/regularizacion/2026_12_regularizar_gestor_lupe_basurto_u00a0.sql`
-   verificando `ROW_COUNT() = 3`, `HEX(gestor) = 4C555045204241535552544F` y totales globales invariantes antes del `COMMIT`.
-4. Si se decide regularizar variantes históricas adicionales detectadas en el paso 2, ejecutar:
-   ```bash
-   php artisan pagos:normalizar-gestores --apply
-   ```
+   (sin `COMMIT` automático; las Etapas B y C deben ejecutarse en la misma sesión SQL).
+4. El comando general `php artisan pagos:normalizar-gestores --apply` (que aborta automáticamente si detecta colisiones de usuarios y revierte ante cualquier discrepancia de totales) solo debe usarse tras revisión adicional del diagnóstico del paso 2.
 
 ---
 

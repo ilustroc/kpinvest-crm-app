@@ -346,14 +346,14 @@ class GestorNormalizationRecaudoTest extends TestCase
     {
         $this->seedSyntheticLupeScenario('ENTIDAD CMD SYN');
 
-        // Crear colisión sintética de usuarios para comprobar detección
-        User::factory()->create(['name' => 'COLISION TEST', 'role' => 'asesor', 'active' => 1]);
-        User::factory()->create(['name' => "COLISION\u{00A0}TEST", 'role' => 'asesor', 'active' => 1]);
+        // Crear colisión sintética de usuarios para comprobar detección y bloqueo en --apply
+        $col1 = User::factory()->create(['name' => 'COLISION TEST', 'role' => 'asesor', 'active' => 1]);
+        $col2 = User::factory()->create(['name' => "COLISION\u{00A0}TEST", 'role' => 'asesor', 'active' => 1]);
 
         $beforeCount = DB::table('pagos')->count();
         $beforeSum = round((float) DB::table('pagos')->sum('monto_pagado'), 2);
 
-        // 1. Modo simulación (sin --apply): no modifica registros
+        // 1. Modo simulación (sin --apply): no modifica registros y reporta colisión
         $exitDry = Artisan::call('pagos:normalizar-gestores');
         $outDry = Artisan::output();
         $this->assertSame(0, $exitDry);
@@ -361,11 +361,20 @@ class GestorNormalizationRecaudoTest extends TestCase
         $this->assertStringContainsString('4C555045C2A04241535552544F', $outDry);
         $this->assertStringContainsString('Posibles colisiones detectadas', $outDry);
 
+        // 1b. Modo aplicación con colisión activa: debe abortar sin modificar BD
+        $exitBlocked = Artisan::call('pagos:normalizar-gestores', ['--apply' => true]);
+        $outBlocked = Artisan::output();
+        $this->assertSame(1, $exitBlocked);
+        $this->assertStringContainsString('Operación abortada', $outBlocked);
+
         $u00a0AfterDry = DB::table('pagos')
             ->where('entidad', 'ENTIDAD CMD SYN')
             ->whereRaw("HEX(gestor) = '4C555045C2A04241535552544F'")
             ->count();
-        $this->assertSame(3, $u00a0AfterDry, 'La simulación no debe escribir en BD');
+        $this->assertSame(3, $u00a0AfterDry, 'Ni la simulación ni un apply bloqueado por colisión deben escribir en BD');
+
+        // Retirar colisión sintética para validar aplicación limpia
+        DB::table('users')->whereIn('id', [$col1->id, $col2->id])->delete();
 
         // 2. Modo aplicación (--apply): actualiza solo los 3 registros U+00A0 y mantiene totales invariantes
         $exitApply = Artisan::call('pagos:normalizar-gestores', ['--apply' => true]);

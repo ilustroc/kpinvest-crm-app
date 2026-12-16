@@ -28,7 +28,7 @@ class GestorNormalizerTest extends TestCase
 
     public function test_normalizes_tabs_and_unicode_separators(): void
     {
-        $input = "\u{FEFF}\tLUPE\u{2009}\u{202F}\u{3000}\u{200B}BASURTO\r\n";
+        $input = "\u{FEFF}\tLUPE\u{2009}\u{202F}\u{3000}BASURTO\r\n";
         $this->assertSame('LUPE BASURTO', GestorNormalizer::normalize($input));
     }
 
