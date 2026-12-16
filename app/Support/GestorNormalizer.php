@@ -112,6 +112,13 @@ class GestorNormalizer
             return;
         }
 
+        // Identidad ambigua: dos usuarios distintos con el mismo users.name exacto -> fail-closed
+        if (self::hasExactBinaryUserCollision($user, $rawName)) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+
         if (self::hasUserIdentityCollision($user, $rawName, $normalized)) {
             $query->whereRaw("BINARY {$column} = ?", [$rawName]);
 
@@ -119,6 +126,52 @@ class GestorNormalizer
         }
 
         $query->where($column, $rawName);
+    }
+
+    /**
+     * Detecta si existe otro usuario distinto con exactamente el mismo `users.name` (comparación binaria).
+     */
+    public static function hasExactBinaryUserCollision(mixed $user, string $rawName): bool
+    {
+        $userId = $user->id ?? null;
+
+        return DB::table('users')
+            ->when($userId !== null, fn ($q) => $q->where('id', '<>', $userId))
+            ->whereRaw('BINARY TRIM(name) = ?', [$rawName])
+            ->exists();
+    }
+
+    /**
+     * Normaliza un gestor antes de persistir (Pago / PagosImport), impidiendo atribución ambigua
+     * si la transformación colisiona entre usuarios distintos registrados en `users`.
+     *
+     * @throws \DomainException
+     */
+    public static function normalizeForPersistence(?string $value): ?string
+    {
+        $normalized = self::normalize($value);
+
+        if ($normalized === null || $value === $normalized) {
+            return $normalized;
+        }
+
+        $targetKey = self::key($normalized);
+        $matchingUsers = [];
+
+        foreach (DB::table('users')->whereNotNull('name')->select(['id', 'name'])->get() as $u) {
+            $userName = trim((string) $u->name);
+            if ($userName !== '' && self::key($userName) === $targetKey) {
+                $matchingUsers[(int) $u->id] = $userName;
+            }
+        }
+
+        if (count($matchingUsers) > 1) {
+            throw new \DomainException(
+                "Conflicto de normalización en gestor: el valor '{$value}' es ambiguo entre usuarios distintos (".implode(', ', array_unique(array_values($matchingUsers))).').'
+            );
+        }
+
+        return $normalized;
     }
 
     /**

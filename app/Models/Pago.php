@@ -35,7 +35,7 @@ class Pago extends Model
 
     public function setGestorAttribute($value): void
     {
-        $this->attributes['gestor'] = GestorNormalizer::normalize(
+        $this->attributes['gestor'] = GestorNormalizer::normalizeForPersistence(
             $value === null ? null : (string) $value
         );
     }

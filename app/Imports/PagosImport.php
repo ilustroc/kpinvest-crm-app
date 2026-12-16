@@ -39,43 +39,43 @@ class PagosImport
             $rowNum++;
             $data = ['lote_id' => $loteId];
 
-            foreach ($map as $headerClean => $col) {
-                if (!isset($idx[$headerClean])) continue;
-
-                $pos = $idx[$headerClean];
-                $raw = $row[$pos] ?? null;
-                $val = $this->toUtf8($raw);
-
-                switch ($headerClean) {
-                    case 'FECHA':
-                        $data[$col] = $this->parseDate($val);
-                        break;
-                    case 'MONTO':
-                        $data[$col] = $this->parseNumber($val);
-                        break;
-                    case 'AGENTE':
-                        $data[$col] = GestorNormalizer::normalize(
-                            $val === null ? null : (string) $val
-                        );
-                        break;
-                    default:
-                        $data[$col] = is_string($val) ? trim($val) : $val;
-                        break;
-                }
-            }
-
-            // Si no hay data útil, omitir
-            $docVal = $data['numdoc'] ?? $data['dni'] ?? null;
-            if (empty($docVal) && empty($data['operacion']) && empty($data['nombre_cliente'])) {
-                $skip++;
-                continue;
-            }
-            if (!empty($docVal)) {
-                $data['numdoc'] = $docVal;
-                $data['dni'] = $docVal;
-            }
-
             try {
+                foreach ($map as $headerClean => $col) {
+                    if (!isset($idx[$headerClean])) continue;
+
+                    $pos = $idx[$headerClean];
+                    $raw = $row[$pos] ?? null;
+                    $val = $this->toUtf8($raw);
+
+                    switch ($headerClean) {
+                        case 'FECHA':
+                            $data[$col] = $this->parseDate($val);
+                            break;
+                        case 'MONTO':
+                            $data[$col] = $this->parseNumber($val);
+                            break;
+                        case 'AGENTE':
+                            $data[$col] = GestorNormalizer::normalizeForPersistence(
+                                $val === null ? null : (string) $val
+                            );
+                            break;
+                        default:
+                            $data[$col] = is_string($val) ? trim($val) : $val;
+                            break;
+                    }
+                }
+
+                // Si no hay data útil, omitir
+                $docVal = $data['numdoc'] ?? $data['dni'] ?? null;
+                if (empty($docVal) && empty($data['operacion']) && empty($data['nombre_cliente'])) {
+                    $skip++;
+                    continue;
+                }
+                if (!empty($docVal)) {
+                    $data['numdoc'] = $docVal;
+                    $data['dni'] = $docVal;
+                }
+
                 Pago::create($data);
                 $ok++;
             } catch (\Throwable $e) {

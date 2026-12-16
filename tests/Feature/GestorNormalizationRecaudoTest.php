@@ -596,4 +596,176 @@ class GestorNormalizationRecaudoTest extends TestCase
         $resp->assertOk();
         $resp->assertViewHas('gestorSel', ['HIST ASESOR']);
     }
+
+    public function test_identical_duplicate_user_names_fail_closed_for_both_asesores(): void
+    {
+        $dup1 = User::factory()->create(['name' => 'ASESOR IDENTICO', 'role' => 'asesor', 'active' => 1]);
+        $dup2 = User::factory()->create(['name' => 'ASESOR IDENTICO', 'role' => 'asesor', 'active' => 1]);
+
+        DB::table('pagos')->insert([
+            'numdoc' => '82000001',
+            'operacion' => 'OP-DUP-1',
+            'entidad' => 'ENTIDAD DUP SYN',
+            'nombre_cliente' => 'CLI DUP 1',
+            'monto_pagado' => 750.00,
+            'fecha' => '2026-12-10',
+            'gestor' => 'ASESOR IDENTICO',
+            'cosecha' => '2026-12',
+            'cuenta_recaudo' => 'CTA-DUP',
+        ]);
+
+        $dashService = app(DashboardStatsService::class);
+        $panelService = app(PanelDashboardService::class);
+        $req = Request::create('/dashboard', 'GET', ['mes' => '2026-12', 'entidad' => 'ENTIDAD DUP SYN']);
+
+        foreach ([$dup1, $dup2] as $asesor) {
+            $dash = $dashService->build($req, $asesor);
+            $this->assertSame(0, $dash['k']['pagos_num']);
+            $this->assertSame(0.0, round($dash['k']['pagos_monto'], 2));
+
+            $panel = $panelService->build($asesor, '2026-12');
+            $this->assertSame(0.0, round((float) $panel['sumMes'], 2));
+        }
+    }
+
+    public function test_pago_mutator_and_pagos_import_reject_ambiguous_normalization_on_user_collision(): void
+    {
+        $admin = User::factory()->create(['name' => 'Admin Collision Imp', 'role' => 'administrador', 'active' => 1]);
+        User::factory()->create(['name' => 'ASESOR CONFLICTO', 'role' => 'asesor', 'active' => 1]);
+        User::factory()->create(['name' => 'ASESOR  CONFLICTO', 'role' => 'asesor', 'active' => 1]);
+
+        $lote = PagoLote::create([
+            'archivo' => 'test_collision_imp.csv',
+            'usuario_id' => $admin->id,
+            'total_registros' => 0,
+        ]);
+
+        // 1. Mutador Eloquent debe rechazar atribución ambigua
+        $thrown = false;
+        try {
+            Pago::create([
+                'lote_id' => $lote->id,
+                'numdoc' => '83000001',
+                'operacion' => 'OP-CONF-1',
+                'entidad' => 'ENTIDAD CONF SYN',
+                'nombre_cliente' => 'CLI CONF 1',
+                'monto_pagado' => 300.00,
+                'fecha' => '2026-12-11',
+                'gestor' => 'ASESOR  CONFLICTO',
+                'cosecha' => '2026-12',
+                'cuenta_recaudo' => 'CTA-CONF',
+            ]);
+        } catch (\DomainException $e) {
+            $thrown = true;
+            $this->assertStringContainsString('Conflicto de normalización', $e->getMessage());
+        }
+        $this->assertTrue($thrown, 'Pago::create debe rechazar normalización ambigua ante colisión de usuarios');
+        $this->assertSame(0, Pago::where('operacion', 'OP-CONF-1')->count());
+
+        // 2. PagosImport debe omitir la fila ambigua e informar el conflicto sin detener filas válidas
+        $csvPath = tempnam(sys_get_temp_dir(), 'pagos_conf_');
+        $csvContent = implode("\n", [
+            'Fecha,DNI,Nombre,Operacion,Monto,Agente,Cosecha,Cuenta_Recaudo,Entidad Financiera',
+            "11/12/2026,83000002,CLI CONF 2,OP-CONF-2,400.00,\"ASESOR\u{00A0}CONFLICTO\",2026-12,CTA-CONF,ENTIDAD CONF SYN",
+            '11/12/2026,83000003,CLI CONF 3,OP-CONF-3,500.00,ASESOR SIN CONFLICTO,2026-12,CTA-CONF,ENTIDAD CONF SYN',
+        ]);
+        file_put_contents($csvPath, "\xEF\xBB\xBF".$csvContent);
+
+        try {
+            [$ok, $skip, $errors] = (new PagosImport)->execute($csvPath, $lote->id);
+        } finally {
+            @unlink($csvPath);
+        }
+
+        $this->assertSame(1, $ok);
+        $this->assertSame(1, $skip);
+        $this->assertCount(1, $errors);
+        $this->assertStringContainsString('Conflicto de normalización', $errors[0]);
+        $this->assertSame(0, Pago::where('operacion', 'OP-CONF-2')->count());
+        $this->assertSame(1, Pago::where('operacion', 'OP-CONF-3')->count());
+    }
+
+    public function test_historical_filters_stay_complete_after_new_import_and_cache_invalidation(): void
+    {
+        $admin = User::factory()->create(['name' => 'Admin Cache Hist', 'role' => 'administrador', 'active' => 1]);
+        $entidad = 'ENTIDAD CACHE HIST SYN';
+
+        // 1. Insertar variantes históricas y calentar caché de variantes
+        DB::table('pagos')->insert([
+            [
+                'numdoc' => '84000001',
+                'operacion' => 'OP-CH-1',
+                'entidad' => $entidad,
+                'nombre_cliente' => 'CLI CH 1',
+                'monto_pagado' => 100.00,
+                'fecha' => '2026-12-01',
+                'gestor' => 'CACHE  HIST ASESOR',
+                'cosecha' => '2026-12',
+                'cuenta_recaudo' => 'CTA-CH',
+            ],
+            [
+                'numdoc' => '84000002',
+                'operacion' => 'OP-CH-2',
+                'entidad' => $entidad,
+                'nombre_cliente' => 'CLI CH 2',
+                'monto_pagado' => 200.00,
+                'fecha' => '2026-12-02',
+                'gestor' => "CACHE\u{00A0}HIST ASESOR",
+                'cosecha' => '2026-12',
+                'cuenta_recaudo' => 'CTA-CH',
+            ],
+        ]);
+        Cache::flush();
+
+        $reportService = app(PaymentReportService::class);
+        $beforeQuery = $reportService->getFilteredQuery([
+            'from' => '2026-12-01',
+            'to' => '2026-12-31',
+            'entidad' => [$entidad],
+            'gestor' => ['CACHE HIST ASESOR'],
+        ]);
+        $this->assertSame(2, (clone $beforeQuery)->count());
+        $this->assertSame(300.0, round((float) (clone $beforeQuery)->sum('monto_pagado'), 2));
+
+        // 2. Nueva importación CSV (inserta variante normalizada + invalida caché)
+        $lote = PagoLote::create([
+            'archivo' => 'test_cache_hist.csv',
+            'usuario_id' => $admin->id,
+            'total_registros' => 0,
+        ]);
+        $csvPath = tempnam(sys_get_temp_dir(), 'pagos_ch_');
+        $csvContent = implode("\n", [
+            'Fecha,DNI,Nombre,Operacion,Monto,Agente,Cosecha,Cuenta_Recaudo,Entidad Financiera',
+            "03/12/2026,84000003,CLI CH 3,OP-CH-3,350.00,\"CACHE\u{00A0}HIST   ASESOR\",2026-12,CTA-CH,{$entidad}",
+        ]);
+        file_put_contents($csvPath, "\xEF\xBB\xBF".$csvContent);
+
+        try {
+            [$ok, $skip, $errors] = (new PagosImport)->execute($csvPath, $lote->id);
+        } finally {
+            @unlink($csvPath);
+        }
+
+        $this->assertSame(1, $ok);
+        $this->assertSame(0, $skip);
+        $this->assertEmpty($errors);
+
+        // 3. Sin limpiar caché manualmente, los filtros administrativos deben devolver las 3 filas (S/ 650.00)
+        $afterQuery = $reportService->getFilteredQuery([
+            'from' => '2026-12-01',
+            'to' => '2026-12-31',
+            'entidad' => [$entidad],
+            'gestor' => ['CACHE HIST ASESOR'],
+        ]);
+        $this->assertSame(3, (clone $afterQuery)->count());
+        $this->assertSame(650.0, round((float) (clone $afterQuery)->sum('monto_pagado'), 2));
+
+        $dash = app(DashboardStatsService::class)->build(Request::create('/dashboard', 'GET', [
+            'mes' => '2026-12',
+            'entidad' => $entidad,
+            'asesor' => 'CACHE HIST ASESOR',
+        ]), $admin);
+        $this->assertSame(3, $dash['k']['pagos_num']);
+        $this->assertSame(650.0, round($dash['k']['pagos_monto'], 2));
+    }
 }
