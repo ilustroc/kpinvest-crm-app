@@ -3,6 +3,7 @@
 namespace App\Exports;
 
 use App\Support\ExportSanitizer;
+use App\Support\GestorNormalizer;
 use Illuminate\Support\Carbon;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
@@ -40,7 +41,7 @@ class PaymentExport
                     ExportSanitizer::sanitize((string) $item->nombre_cliente),
                     ExportSanitizer::sanitize((string) $item->operacion),
                     (float) $item->monto_pagado,
-                    ExportSanitizer::sanitize((string) $item->gestor),
+                    ExportSanitizer::sanitize(GestorNormalizer::normalize((string) $item->gestor) ?? ''),
                     ExportSanitizer::sanitize((string) $item->cosecha),
                     ExportSanitizer::sanitize((string) $item->cuenta_recaudo),
                     ExportSanitizer::sanitize((string) $item->entidad),

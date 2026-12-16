@@ -5,6 +5,7 @@ namespace App\Services\Panel;
 use App\Models\CnaSolicitud;
 use App\Models\PromesaPago;
 use App\Models\User;
+use App\Support\GestorNormalizer;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -191,9 +192,10 @@ class PanelDashboardService
             ->count();
 
         // 2. Pagos de hoy -> tabla: pagos (fecha, monto_pagado, gestor)
+        $asesorNombre = GestorNormalizer::normalize((string) ($user->name ?? '')) ?? '';
         $q = DB::table('pagos')->where('fecha', $hoy);
         if ($isAsesor) {
-            $q->where('gestor', $user->name);
+            $q->where('gestor', $asesorNombre);
         }
         $kpiPagosHoy = (float) $q->sum('monto_pagado');
 
@@ -316,7 +318,7 @@ class PanelDashboardService
 
         $rows = DB::table('pagos')
             ->whereBetween('fecha', [$ini->toDateString(), $fin->toDateString()])
-            ->when($isAsesor, fn ($q) => $q->where('gestor', $user->name))
+            ->when($isAsesor, fn ($q) => $q->where('gestor', $asesorNombre))
             ->selectRaw('fecha as f, SUM(monto_pagado) as s')
             ->groupBy('fecha')->orderBy('fecha')->get()->keyBy('f');
 

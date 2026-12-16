@@ -3,6 +3,7 @@
 namespace App\Imports;
 
 use App\Models\Pago;
+use App\Support\GestorNormalizer;
 use App\Traits\CsvImportTrait;
 
 class PagosImport
@@ -51,6 +52,11 @@ class PagosImport
                         break;
                     case 'MONTO':
                         $data[$col] = $this->parseNumber($val);
+                        break;
+                    case 'AGENTE':
+                        $data[$col] = GestorNormalizer::normalize(
+                            $val === null ? null : (string) $val
+                        );
                         break;
                     default:
                         $data[$col] = is_string($val) ? trim($val) : $val;

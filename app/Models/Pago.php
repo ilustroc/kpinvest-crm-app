@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\GestorNormalizer;
 use Illuminate\Database\Eloquent\Model;
 
 class Pago extends Model
@@ -30,6 +31,13 @@ class Pago extends Model
     public function setDniAttribute($value): void
     {
         $this->attributes['numdoc'] = $value;
+    }
+
+    public function setGestorAttribute($value): void
+    {
+        $this->attributes['gestor'] = GestorNormalizer::normalize(
+            $value === null ? null : (string) $value
+        );
     }
 
     protected $casts = [
