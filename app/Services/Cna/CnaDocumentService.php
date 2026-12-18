@@ -4,17 +4,15 @@ namespace App\Services\Cna;
 
 use App\Models\CnaSolicitud;
 use Carbon\Carbon;
-use Ilovepdf\Ilovepdf;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Ilovepdf\Ilovepdf;
 use PhpOffice\PhpWord\TemplateProcessor;
 
 class CnaDocumentService
 {
-    public function __construct(private readonly CnaNumberingService $numbering)
-    {
-    }
+    public function __construct(private readonly CnaNumberingService $numbering) {}
 
     public function generateOutputsFromTemplate(CnaSolicitud $cna): void
     {
@@ -32,13 +30,12 @@ class CnaDocumentService
             ->whereIn('operacion', $operations)
             ->get();
 
-        $cosecha = (string) ($rows->pluck('cosecha')->filter()->unique()->first() ?? '');
-        $origin = $this->numbering->originFromCosecha($cosecha) ?? 'KP INVEST SAC';
-        $config = $this->numbering->seriesConfig($origin);
+        $fondo = $this->numbering->fondoFromCnaNumber($cna->nro_carta);
+        $config = $this->numbering->seriesConfigForFondo($fondo);
         $template = $config['template'];
 
         if (! is_file($template)) {
-            throw new \RuntimeException('Plantilla no encontrada para origen: '.$origin.' ('.$template.')');
+            throw new \RuntimeException('Plantilla no encontrada para fondo: '.$fondo->codigo.' ('.$template.')');
         }
 
         $docxDir = 'cna/docx';

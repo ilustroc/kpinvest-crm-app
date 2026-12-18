@@ -2,10 +2,10 @@
 
 namespace App\Console\Commands;
 
-use App\Support\Migrations\V1V3Baseline;
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\DB;
+use PDO;
 use Throwable;
 
 final class ValidateV1V3Postflight extends Command
@@ -86,6 +86,7 @@ final class ValidateV1V3Postflight extends Command
     ];
 
     private int $errors = 0;
+
     private int $warnings = 0;
 
     public function handle(): int
@@ -102,6 +103,7 @@ final class ValidateV1V3Postflight extends Command
         }
 
         $connection = DB::connection($this->option('database') ?: null);
+        $connection->getPdo()->setAttribute(PDO::ATTR_CASE, PDO::CASE_LOWER);
 
         // 1. Confirmar el esquema de conexión efectivo
         if ($connection->getDatabaseName() !== $schema) {
@@ -165,7 +167,7 @@ final class ValidateV1V3Postflight extends Command
 
         $missing = collect(self::EXPECTED_TABLES)->diff($tables);
         if ($missing->isNotEmpty()) {
-            $this->fail('Faltan tablas requeridas: ' . $missing->implode(', '));
+            $this->fail('Faltan tablas requeridas: '.$missing->implode(', '));
         } else {
             $this->info('  ✓ Las 14 tablas esperadas existen en el esquema.');
         }
@@ -176,7 +178,7 @@ final class ValidateV1V3Postflight extends Command
 
         $unexpected = $tables->diff(self::EXPECTED_TABLES);
         if ($unexpected->isNotEmpty()) {
-            $this->reportWarning('Tablas no listadas en el estándar V3: ' . $unexpected->implode(', '));
+            $this->reportWarning('Tablas no listadas en el estándar V3: '.$unexpected->implode(', '));
         }
     }
 
@@ -186,6 +188,7 @@ final class ValidateV1V3Postflight extends Command
 
         if (! $this->tableExists($connection, $schema, 'migrations')) {
             $this->fail('La tabla migrations no existe.');
+
             return;
         }
 
@@ -196,7 +199,7 @@ final class ValidateV1V3Postflight extends Command
         // Duplicados
         $duplicates = $migrations->groupBy('migration')->filter(fn ($group) => $group->count() > 1)->keys();
         if ($duplicates->isNotEmpty()) {
-            $this->fail('Migraciones duplicadas en tabla migrations: ' . $duplicates->implode(', '));
+            $this->fail('Migraciones duplicadas en tabla migrations: '.$duplicates->implode(', '));
         }
 
         $registeredNames = $migrations->pluck('migration');
@@ -209,12 +212,12 @@ final class ValidateV1V3Postflight extends Command
 
         $missing = collect(self::EXPECTED_MIGRATIONS)->diff($registeredNames);
         if ($missing->isNotEmpty()) {
-            $this->fail('Migraciones obligatorias V3 no registradas: ' . $missing->implode(', '));
+            $this->fail('Migraciones obligatorias V3 no registradas: '.$missing->implode(', '));
         }
 
         $unexpected = $registeredNames->diff(self::EXPECTED_MIGRATIONS);
         if ($unexpected->isNotEmpty()) {
-            $this->info('  · Migraciones adicionales posteriores al baseline V3: ' . $unexpected->implode(', '));
+            $this->info('  · Migraciones adicionales posteriores al baseline V3: '.$unexpected->implode(', '));
         }
 
         // Revisar si existen archivos de migración en disco no aplicados
@@ -223,7 +226,7 @@ final class ValidateV1V3Postflight extends Command
 
         $pending = $diskFiles->diff($registeredNames);
         if ($pending->isNotEmpty()) {
-            $this->fail('Migraciones en disco pendientes de ejecución: ' . $pending->implode(', '));
+            $this->fail('Migraciones en disco pendientes de ejecución: '.$pending->implode(', '));
         }
 
         if ($missing->isEmpty() && $duplicates->isEmpty() && $pending->isEmpty() && $actualCount >= $expectedCount) {
@@ -257,6 +260,7 @@ final class ValidateV1V3Postflight extends Command
 
         if (! $this->tableExists($connection, $schema, 'pagos')) {
             $this->fail('No es posible validar la estructura de pagos porque la tabla no existe.');
+
             return;
         }
 
@@ -266,7 +270,7 @@ final class ValidateV1V3Postflight extends Command
         ))->keyBy('column_name');
 
         foreach (self::EXPECTED_PAGOS_COLUMNS as $col => $expectedType) {
-            $colName = ($col === 'dni' && !$columns->has('dni') && $columns->has('numdoc')) ? 'numdoc' : $col;
+            $colName = ($col === 'dni' && ! $columns->has('dni') && $columns->has('numdoc')) ? 'numdoc' : $col;
             $actual = strtolower($columns->get($colName)->column_type ?? '');
             if ($actual === '') {
                 $this->fail("pagos.{$col} no existe.");
@@ -306,6 +310,7 @@ final class ValidateV1V3Postflight extends Command
 
         if (! $this->tableExists($connection, $schema, 'users')) {
             $this->fail('La tabla users no existe.');
+
             return;
         }
 
@@ -356,7 +361,7 @@ final class ValidateV1V3Postflight extends Command
         $invalidRoles = collect($rows)->pluck('role')->diff(['administrador', 'supervisor', 'asesor', 'soporte']);
 
         if ($invalidRoles->isNotEmpty()) {
-            $this->fail('Se encontraron registros con roles no autorizados: ' . $invalidRoles->implode(', '));
+            $this->fail('Se encontraron registros con roles no autorizados: '.$invalidRoles->implode(', '));
         }
     }
 
@@ -366,6 +371,7 @@ final class ValidateV1V3Postflight extends Command
 
         if (! $this->tableExists($connection, $schema, 'notifications')) {
             $this->fail('La tabla notifications no existe.');
+
             return;
         }
 
@@ -380,7 +386,7 @@ final class ValidateV1V3Postflight extends Command
             if ($actual === '') {
                 $this->fail("notifications.{$col} no existe.");
             } elseif (! in_array($actual, $allowed, true)) {
-                $this->fail("notifications.{$col} es {$actual}; se esperaba " . implode(' o ', $allowed) . '.');
+                $this->fail("notifications.{$col} es {$actual}; se esperaba ".implode(' o ', $allowed).'.');
             }
         }
 
@@ -402,6 +408,7 @@ final class ValidateV1V3Postflight extends Command
 
         if (! $this->tableExists($connection, $schema, 'promesas_pago')) {
             $this->fail('La tabla promesas_pago no existe.');
+
             return;
         }
 
@@ -459,6 +466,7 @@ final class ValidateV1V3Postflight extends Command
         foreach ($orphanChecks as $label => $check) {
             if (! $this->tableExists($connection, $schema, $check['table']) || ! $this->tableExists($connection, $schema, $check['refTable'])) {
                 $this->fail("No se pudo evaluar relación {$label}: alguna de las tablas involucradas no existe en el esquema.");
+
                 continue;
             }
 
@@ -470,7 +478,7 @@ final class ValidateV1V3Postflight extends Command
                     $this->info("  ✓ {$label}: 0 huérfanos.");
                 }
             } catch (Throwable $e) {
-                $this->fail("Error al evaluar relación {$label}: " . $e->getMessage());
+                $this->fail("Error al evaluar relación {$label}: ".$e->getMessage());
             }
         }
     }
@@ -556,7 +564,7 @@ final class ValidateV1V3Postflight extends Command
             }
         }
 
-        $metricsList = collect($counts)->map(fn ($val, $tbl) => "{$tbl}: " . number_format($val))->implode(' | ');
+        $metricsList = collect($counts)->map(fn ($val, $tbl) => "{$tbl}: ".number_format($val))->implode(' | ');
         $this->line("  · Registros por tabla: {$metricsList}");
 
         // Comparación opcional contra línea base previa
@@ -577,6 +585,7 @@ final class ValidateV1V3Postflight extends Command
 
         if (! file_exists($filePath)) {
             $this->reportWarning("Archivo de línea base '{$filePath}' no encontrado; se omitió la comparación.");
+
             return;
         }
 
@@ -585,6 +594,7 @@ final class ValidateV1V3Postflight extends Command
 
         if (! is_array($data)) {
             $this->reportWarning("El archivo '{$filePath}' no contiene un JSON válido.");
+
             return;
         }
 

@@ -18,6 +18,9 @@ class CcdZipV12FileSourceProvider implements CcdTemporaryPdfSourceProvider, CcdZ
     /** @var array<string,ZipArchive> */
     private array $openArchives = [];
 
+    /** @var array<string,true> */
+    private array $temporarySources = [];
+
     public function sourcePath(CcdCliente $ccd): ?string
     {
         $this->failure = null;
@@ -127,6 +130,8 @@ class CcdZipV12FileSourceProvider implements CcdTemporaryPdfSourceProvider, CcdZ
             fclose($stream);
         }
 
+        $this->temporarySources[$temporary] = true;
+
         return $temporary;
     }
 
@@ -134,7 +139,13 @@ class CcdZipV12FileSourceProvider implements CcdTemporaryPdfSourceProvider, CcdZ
     {
         $root = $this->root('ccd.zip_v12_temp_root');
 
-        if ($root === null || ! is_file($path) || ! str_starts_with(basename($path), 'ccd-zip-')) {
+        if ($root === null || ! isset($this->temporarySources[$path])) {
+            return;
+        }
+
+        unset($this->temporarySources[$path]);
+
+        if (! is_file($path)) {
             return;
         }
 
@@ -159,6 +170,10 @@ class CcdZipV12FileSourceProvider implements CcdTemporaryPdfSourceProvider, CcdZ
 
     public function __destruct()
     {
+        foreach (array_keys($this->temporarySources) as $temporary) {
+            $this->releaseTemporarySource($temporary);
+        }
+
         foreach ($this->openArchives as $archive) {
             $archive->close();
         }

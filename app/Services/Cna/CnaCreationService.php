@@ -14,8 +14,7 @@ class CnaCreationService
     public function __construct(
         private readonly CnaNumberingService $numbering,
         private readonly CnaDocumentService $documents,
-    ) {
-    }
+    ) {}
 
     public function createFromData(string $numdoc, array $data, User $user): array
     {
@@ -45,13 +44,8 @@ class CnaCreationService
         }
 
         $product = $accountRows->pluck('producto')->filter()->unique()->implode(' / ') ?: null;
-        $origin = $this->numbering->originFromAccountRows($accountRows);
-
-        if (! $origin) {
-            throw new DomainException('No se pudo determinar el origen para numeracion (cosecha/entidad).');
-        }
-
-        ['serie' => $serie, 'suffix' => $suffix] = $this->numbering->seriesConfig($origin);
+        $fondo = $this->numbering->fondoFromAccountRows($accountRows);
+        ['serie' => $serie, 'suffix' => $suffix] = $this->numbering->seriesConfigForFondo($fondo);
 
         $role = Roles::normalize($user->role);
         $isAdminAuto = $role === Roles::ADMINISTRADOR;

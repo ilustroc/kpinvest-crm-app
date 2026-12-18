@@ -6,6 +6,7 @@ use App\Support\Migrations\V1V3Baseline;
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\DB;
+use PDO;
 
 class ValidateV1V3Baseline extends Command
 {
@@ -94,6 +95,7 @@ class ValidateV1V3Baseline extends Command
     ];
 
     private int $errors = 0;
+
     private int $warnings = 0;
 
     public function handle(): int
@@ -110,6 +112,7 @@ class ValidateV1V3Baseline extends Command
         }
 
         $connection = DB::connection($this->option('database') ?: null);
+        $connection->getPdo()->setAttribute(PDO::ATTR_CASE, PDO::CASE_LOWER);
 
         if ($connection->getDatabaseName() !== $schema) {
             $this->error(sprintf('La conexión apunta a "%s", no a "%s". No se realizó ninguna consulta de auditoría.', $connection->getDatabaseName(), $schema));
@@ -145,6 +148,7 @@ class ValidateV1V3Baseline extends Command
         foreach (self::CRITICAL_COLUMNS as $table => $expectedColumns) {
             if (! $this->tableExists($connection, $schema, $table)) {
                 $this->fail("Falta la tabla requerida {$table}.");
+
                 continue;
             }
 
@@ -256,6 +260,7 @@ class ValidateV1V3Baseline extends Command
     {
         if (! $this->tableExists($connection, $schema, 'migrations')) {
             $this->fail('Falta la tabla migrations histórica.');
+
             return;
         }
 
