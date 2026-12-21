@@ -38,7 +38,7 @@ return [
 
         'ccd-private' => [
             'driver' => 'local',
-            'root' => storage_path('app/private/ccd'),
+            'root' => env('CCD_PRIVATE_ROOT', storage_path('app/private/ccd')),
             'visibility' => 'private',
             'directory_visibility' => 'private',
             'permissions' => [
