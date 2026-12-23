@@ -93,6 +93,10 @@ function renderActiveFilters(form, root) {
     if (query) {
         chips.push({ label: `Búsqueda: ${query}`, tone: 'primary' });
     }
+    const documento = (form.querySelector('[name="documento"]')?.value || '').trim();
+    if (documento) {
+        chips.push({ label: `Documento: ${documento}`, tone: 'primary' });
+    }
 
     container.innerHTML = chips.map((chip) => {
         const tone = chip.tone === 'primary'
@@ -318,7 +322,7 @@ export function initReportFilters(config) {
             });
         });
 
-        $('input[name="q"]', form)?.addEventListener('keydown', (event) => {
+        $$('input[name="q"], input[name="documento"]', form).forEach((field) => field.addEventListener('keydown', (event) => {
             if (event.key !== 'Enter') return;
 
             event.preventDefault();
@@ -326,7 +330,7 @@ export function initReportFilters(config) {
                 await callbacks.refreshFacets();
                 await callbacks.loadData();
             });
-        });
+        }));
 
         form.addEventListener('submit', (event) => {
             event.preventDefault();

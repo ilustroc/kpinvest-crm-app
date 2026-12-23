@@ -19,6 +19,7 @@ class ReporteCnaController extends Controller
         $rows = $this->service->getFilteredQuery($filters)
             ->orderByDesc('cna_fec')
             ->orderByDesc('cna.id')
+            ->orderBy('op.ordinal')
             ->paginate(25)->withQueryString();
 
         $facets = $this->service->getFacets($filters);
@@ -48,6 +49,7 @@ class ReporteCnaController extends Controller
         return [
             'from'        => $r->query('from', now()->startOfMonth()->toDateString()),
             'to'          => $r->query('to', now()->toDateString()),
+            'documento'   => trim((string) $r->query('documento', '')),
             'defaultFrom' => now()->startOfMonth()->toDateString(),
             'defaultTo'   => now()->toDateString(),
             'estado'      => (array)$r->query('estado', []),

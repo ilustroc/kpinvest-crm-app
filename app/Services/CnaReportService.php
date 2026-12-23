@@ -19,13 +19,25 @@ class CnaReportService
     public function getFilteredQuery(array $filters)
     {
         $fechaBaseSql = $this->fechaBaseSql();
-        $opPrimariaSql = $this->opPrimariaSql();
         $fondoSql = $this->funds->sqlClassificationExpression('cna.nro_carta');
 
         $qb = DB::table("{$this->tCna} as cna")
-            ->leftJoin("{$this->tCli} as cc", function ($j) use ($opPrimariaSql) {
-                $j->on('cc.numdoc', '=', 'cna.numdoc');
-                $j->whereRaw("cc.operacion = {$opPrimariaSql}");
+            ->leftJoin(DB::raw("JSON_TABLE(
+                CASE
+                    WHEN JSON_VALID(cna.operaciones) THEN
+                        CASE JSON_TYPE(cna.operaciones)
+                            WHEN 'ARRAY' THEN cna.operaciones
+                            WHEN 'STRING' THEN JSON_ARRAY(JSON_UNQUOTE(cna.operaciones))
+                            ELSE JSON_ARRAY(cna.operaciones)
+                        END
+                    ELSE JSON_ARRAY(cna.operaciones)
+                END,
+                '$[*]' COLUMNS (ordinal FOR ORDINALITY, operacion VARCHAR(50) PATH '$')
+            ) as op"), function ($j) {
+                $j->whereRaw('1 = 1');
+            })
+            ->leftJoin("{$this->tCli} as cc", function ($j) {
+                $j->whereRaw('cc.id = (SELECT MIN(cc_match.id) FROM clientes_cuentas AS cc_match WHERE cc_match.numdoc = cna.numdoc AND cc_match.operacion = op.operacion)');
             })
             ->leftJoin("{$this->tUsr} as u_crea", 'u_crea.id', '=', 'cna.user_id')
             ->leftJoin("{$this->tUsr} as u_pre", 'u_pre.id', '=', 'cna.pre_aprobado_por')
@@ -42,7 +54,7 @@ class CnaReportService
             DATE_FORMAT(cna.fecha_pago_realizado, '%Y-%m') as anio_mes,
             cna.monto_pagado as cna_imp,
             COALESCE(cc.cuenta, '') as nro_cuenta,
-            {$opPrimariaSql} as nro_operacion,
+            COALESCE(op.operacion, '') as nro_operacion,
             COALESCE(u_crea.name, CAST(cna.user_id AS CHAR)) as gestor,
             COALESCE(u_pre.name,  CAST(cna.pre_aprobado_por AS CHAR)) as gen_gestor,
             COALESCE(u_apr.name,  CAST(cna.aprobado_por AS CHAR)) as apr_gestor,
@@ -55,6 +67,9 @@ class CnaReportService
         }
         if (! empty($filters['to'])) {
             $qb->whereDate(DB::raw($fechaBaseSql), '<=', $filters['to']);
+        }
+        if (! empty($filters['documento'])) {
+            $qb->where('cna.numdoc', 'like', '%'.trim((string) $filters['documento']).'%');
         }
 
         // Filtros Multiselect
@@ -73,7 +88,7 @@ class CnaReportService
 
     public function getFacets(array $filters): array
     {
-        $key = 'rpt_cna_facets_v2:'.md5(json_encode($filters));
+        $key = 'rpt_cna_facets_v3:'.md5(json_encode($filters));
 
         return Cache::remember($key, 120, function () use ($filters) {
             return [
@@ -99,11 +114,5 @@ class CnaReportService
     private function fechaBaseSql(): string
     {
         return 'COALESCE(cna.aprobado_at, cna.created_at)';
-    }
-
-    private function opPrimariaSql(): string
-    {
-        return "COALESCE(NULLIF(CASE WHEN cna.operaciones IS NOT NULL AND JSON_VALID(cna.operaciones) 
-                THEN JSON_UNQUOTE(JSON_EXTRACT(cna.operaciones,'$[0]')) ELSE cna.operaciones END, ''), '')";
     }
 }
