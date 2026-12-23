@@ -78,7 +78,7 @@ class CnaCreationService
                 'nota' => $data['nota'] ?? null,
                 'observacion' => $data['observacion'] ?? null,
                 'fecha_pago_realizado' => $data['fecha_pago_realizado'],
-                'monto_pagado' => $data['monto_pagado'] ?? null,
+                'monto_pagado' => $data['monto_pagado'],
                 'user_id' => $user->id,
             ];
 

@@ -11,7 +11,7 @@
 <x-ui.modal
     id="modalCna"
     title="Solicitar Carta de No Adeudo (CNA)"
-    subtitle="Registra la fecha de pago y el comentario de la solicitud."
+    subtitle="Registra la fecha y el monto de cancelación."
     max-width="md"
 >
     <form method="POST" action="{{ route('clientes.cna.store', $dni) }}" data-once>
@@ -25,6 +25,18 @@
             @endif
 
             <x-forms.date label="Fecha de pago" name="fecha_pago_realizado" value="{{ old('fecha_pago_realizado') }}" required />
+
+            <x-forms.input
+                type="number"
+                label="Monto de cancelación (S/)"
+                name="monto_pagado"
+                value="{{ old('monto_pagado') }}"
+                min="0.01"
+                max="999999999.99"
+                step="0.01"
+                inputmode="decimal"
+                required
+            />
 
             <x-forms.textarea name="observacion" label="Comentario" rows="3" placeholder="Añade un comentario si es necesario">{{ old('observacion') }}</x-forms.textarea>
 

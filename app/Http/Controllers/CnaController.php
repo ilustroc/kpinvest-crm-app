@@ -26,21 +26,22 @@ class CnaController extends Controller
 
     public function store(Request $request, string $numdoc)
     {
-        try {
-            $data = $request->validate([
-                'titular' => ['nullable', 'string', 'max:150'],
-                'nota' => ['nullable', 'string', 'max:1000'],
-                'observacion' => ['nullable', 'string', 'max:1000'],
-                'fecha_pago_realizado' => ['required', 'date'],
-                'monto_pagado' => ['nullable', 'numeric', 'min:0.01', 'max:999999999.99'],
-                'operaciones' => ['required', 'array', 'min:1'],
-                'operaciones.*' => ['string', 'max:50'],
-                'cuenta' => ['nullable', 'string', 'max:50'],
-            ], [], [
-                'fecha_pago_realizado' => 'fecha de pago realizado',
-                'operaciones' => 'operaciones',
-            ]);
+        $data = $request->validate([
+            'titular' => ['nullable', 'string', 'max:150'],
+            'nota' => ['nullable', 'string', 'max:1000'],
+            'observacion' => ['nullable', 'string', 'max:1000'],
+            'fecha_pago_realizado' => ['required', 'date'],
+            'monto_pagado' => ['required', 'numeric', 'min:0.01', 'max:999999999.99'],
+            'operaciones' => ['required', 'array', 'min:1'],
+            'operaciones.*' => ['string', 'max:50'],
+            'cuenta' => ['nullable', 'string', 'max:50'],
+        ], [], [
+            'fecha_pago_realizado' => 'fecha de pago realizado',
+            'monto_pagado' => 'monto de cancelación',
+            'operaciones' => 'operaciones',
+        ]);
 
+        try {
             [, $message] = $this->createCna->execute($request->user(), $numdoc, $data);
 
             return redirect()->route('clientes.show', $numdoc)->with('ok', $message);
