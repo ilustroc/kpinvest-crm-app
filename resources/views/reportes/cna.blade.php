@@ -25,6 +25,9 @@
     if ($entidadCount > 0) {
         $filterChips[] = $entidadCount === 1 ? 'Entidad: '.$entidadSel[0] : 'Entidad ('.$entidadCount.')';
     }
+    if ($documento !== '') {
+        $filterChips[] = 'Documento: '.$documento;
+    }
 @endphp
 
 <x-layout.page-shell data-module="reportes-cna">
@@ -52,7 +55,7 @@
         </div>
         <div class="min-w-0">
           <h2 class="text-[13px] font-semibold text-kp-ink">Filtros de consulta</h2>
-          <p class="text-[11px] text-kp-muted">Periodo, estado y responsables de la solicitud.</p>
+          <p class="text-[11px] text-kp-muted">Periodo, documento, estado y responsables de la solicitud.</p>
         </div>
       </div>
       <span class="text-[11px] font-medium text-kp-muted" data-report-summary></span>
@@ -65,6 +68,11 @@
 
       <div class="xl:col-span-2">
         <x-ui.date id="to" label="Hasta" name="to" value="{{ $to }}" data-default="{{ $defaultTo }}" />
+      </div>
+
+      <div class="xl:col-span-2">
+        <label for="documento" class="mb-1 block text-[11px] font-semibold text-kp-ink">Documento</label>
+        <input id="documento" name="documento" type="search" inputmode="numeric" value="{{ $documento }}" placeholder="Buscar documento" class="kp-focus w-full rounded-lg border border-kp-border bg-white px-3 py-2 text-[13px] text-kp-ink placeholder:text-kp-muted">
       </div>
 
       <div class="xl:col-span-2">
