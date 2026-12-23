@@ -229,7 +229,6 @@
           <x-tables.th>Cliente</x-tables.th>
           <x-tables.th>Producto</x-tables.th>
           <x-tables.th>Operación(es)</x-tables.th>
-          <x-tables.th align="right">Pago informado</x-tables.th>
           <x-tables.th>Fecha</x-tables.th>
           <x-tables.th align="right" class="xl:sticky xl:right-0 xl:z-10 xl:min-w-[240px] xl:bg-kp-surface-muted xl:shadow-[-1px_0_0_0_#e5e7eb]">Acciones</x-tables.th>
         </tr>
@@ -256,7 +255,6 @@
 
             $opTxt = $ops->isEmpty() ? '-' : $ops->implode(', ');
             $cnaSolicitante = $cna->solicitante?->name ?: '—';
-            $montoPagado = (float) ($cna->monto_pagado ?? 0);
           @endphp
 
           <tr class="group transition-colors hover:bg-slate-50/80">
@@ -271,7 +269,6 @@
             </x-tables.td>
             <x-tables.td class="max-w-64 truncate text-slate-600" :title="$productoTxt">{{ $productoTxt }}</x-tables.td>
             <x-tables.td class="max-w-64 truncate" :title="$opTxt"><span class="font-mono text-[12px] text-slate-600">{{ $opTxt }}</span></x-tables.td>
-            <x-tables.td align="right"><span class="font-semibold tabular-nums text-kp-ink">{{ \App\Support\Money::format($montoPagado, 'PEN') }}</span></x-tables.td>
             <x-tables.td><span class="font-medium tabular-nums text-slate-600">{{ optional($cna->created_at)->format('d/m/Y') ?: '—' }}</span></x-tables.td>
             <x-tables.td align="right" class="xl:sticky xl:right-0 xl:z-[1] xl:min-w-[240px] xl:bg-white xl:shadow-[-1px_0_0_0_#e5e7eb] group-hover:bg-slate-50/80">
               <div class="flex flex-nowrap justify-end gap-1">
@@ -289,7 +286,6 @@
                   data-operaciones="{{ $opsJson }}"
                   data-fecha="{{ optional($cna->created_at)->format('Y-m-d') }}"
                   data-fecha-pago="{{ optional($cna->fecha_pago_realizado)->format('Y-m-d') }}"
-                  data-monto-pagado="{{ $montoPagado }}"
                   data-observacion="{{ $cna->observacion }}"
                   data-cliente-url="{{ route('clientes.show', $cnaDoc) }}"
                   data-nota="{{ $cna->nota }}"
@@ -354,7 +350,7 @@
             </x-tables.td>
           </tr>
         @empty
-          <x-tables.empty-row colspan="6">
+          <x-tables.empty-row colspan="5">
             <div class="flex flex-col items-center gap-1.5 py-2">
               <span class="flex size-9 items-center justify-center rounded-full bg-slate-100 text-slate-400">
                 <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" aria-hidden="true">
@@ -642,10 +638,6 @@
           <div>
             <p class="text-[10px] font-semibold uppercase tracking-[0.05em] text-kp-muted">Solicitante</p>
             <p id="cna_solicitante" class="mt-0.5 text-[13px] font-semibold text-kp-ink">—</p>
-          </div>
-          <div>
-            <p class="text-[10px] font-semibold uppercase tracking-[0.05em] text-kp-muted">Monto pagado</p>
-            <p id="cna_monto_pagado" class="mt-0.5 text-[13px] font-semibold tabular-nums text-kp-ink">S/ 0.00</p>
           </div>
           <div>
             <p class="text-[10px] font-semibold uppercase tracking-[0.05em] text-kp-muted">Entidad / cosecha (según pagos)</p>
