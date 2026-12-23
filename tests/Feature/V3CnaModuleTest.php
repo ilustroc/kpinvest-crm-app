@@ -98,7 +98,7 @@ class V3CnaModuleTest extends TestCase
         $this->filesToDelete[] = storage_path('app/'.$autoApproved->docx_path);
     }
 
-    public function test_compact_cna_request_requires_only_date_comment_and_operations(): void
+    public function test_cna_request_requires_payment_date_and_cancellation_amount(): void
     {
         Mail::fake();
 
@@ -107,28 +107,45 @@ class V3CnaModuleTest extends TestCase
 
         $this->actingAs($asesor)
             ->post(route('clientes.cna.store', $dni), [
-                'fecha_pago_realizado' => now()->toDateString(),
                 'operaciones' => [$operation],
-                'observacion' => 'Solicitud compacta de CNA',
+                'observacion' => 'Solicitud sin datos de pago',
+            ])
+            ->assertSessionHasErrors(['fecha_pago_realizado', 'monto_pagado']);
+
+        $this->actingAs($asesor)
+            ->post(route('clientes.cna.store', $dni), [
+                'fecha_pago_realizado' => now()->toDateString(),
+                'monto_pagado' => '0',
+                'operaciones' => [$operation],
+            ])
+            ->assertSessionHasErrors('monto_pagado');
+
+        $this->actingAs($asesor)
+            ->post(route('clientes.cna.store', $dni), [
+                'fecha_pago_realizado' => now()->toDateString(),
+                'monto_pagado' => '150.00',
+                'operaciones' => [$operation],
+                'observacion' => 'Solicitud con datos de pago',
             ])
             ->assertRedirect(route('clientes.show', $dni))
             ->assertSessionHasNoErrors();
 
         $cna = CnaSolicitud::query()
             ->where('numdoc', $dni)
-            ->where('observacion', 'Solicitud compacta de CNA')
+            ->where('observacion', 'Solicitud con datos de pago')
             ->firstOrFail();
 
-        $this->assertNull($cna->monto_pagado);
+        $this->assertSame(150.0, (float) $cna->monto_pagado);
 
         $this->actingAs($asesor)
             ->get(route('clientes.show', $dni))
             ->assertOk()
             ->assertSee('Fecha de pago')
+            ->assertSee('Monto de cancelación')
             ->assertSee('Comentario')
             ->assertSee('name="fecha_pago_realizado"', false)
+            ->assertSee('name="monto_pagado"', false)
             ->assertSee('name="observacion"', false)
-            ->assertDontSee('name="monto_pagado"', false)
             ->assertDontSee('Plantilla documental')
             ->assertDontSee('Datos de pago informado');
     }
