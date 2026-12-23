@@ -453,7 +453,6 @@ function setupCnaDetail(root) {
             setText("cna_solicitante", button.dataset.solicitante || "-");
             setText("cna_fecha", toDmy(button.dataset.fecha));
             setText("cna_fecha_pago", toDmy(button.dataset.fechaPago));
-            setText("cna_monto_pagado", money(button.dataset.montoPagado));
             setText("cna_obs", observation || "Sin observaciones registradas.");
             if (noteWrap) noteWrap.classList.toggle("hidden", !note);
             setText("cna_nota", note || "");

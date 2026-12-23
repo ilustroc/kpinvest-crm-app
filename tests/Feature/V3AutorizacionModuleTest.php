@@ -52,6 +52,9 @@ class V3AutorizacionModuleTest extends TestCase
             ->assertDontSee('Promesa de pago')
             ->assertSee('id="cna_titular"', false)
             ->assertDontSee('id="cna_estado"', false)
+            ->assertDontSee('Pago informado')
+            ->assertDontSee('id="cna_monto_pagado"', false)
+            ->assertDontSee('data-monto-pagado=', false)
             ->assertDontSee('Solicitud CNA');
 
         preg_match('/data-operaciones=(["\'])(.*?)\1/', $response->getContent(), $matches);
