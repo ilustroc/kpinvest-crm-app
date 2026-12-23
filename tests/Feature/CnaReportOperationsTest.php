@@ -20,7 +20,7 @@ class CnaReportOperationsTest extends TestCase
     {
         config(['app.key' => 'base64:'.base64_encode(random_bytes(32))]);
         $document = (string) random_int(10000000, 99999999);
-        $operations = ['00110287039600129944', '00110287059600130055'];
+        $operations = ['00000000000000000001', '00000000000000000002'];
         $user = User::create([
             'name' => 'Gestor reporte CNA',
             'email' => 'cna-report-'.Str::uuid().'@example.test',
